@@ -2,9 +2,9 @@
 
 # Retyper CLI
 
-Keyboard layout fixer for Mac, with no window. A word typed in the wrong layout is retyped in the right one: ghbdtn becomes привет. Set once in a terminal; updates install themselves.
+Retyper without its window: a keyboard layout fixer for Mac, set from the command line by a person or an AI agent. A word typed in the wrong layout is retyped in the right one: ghbdtn becomes привет.
 
-Apple silicon. The same app with a settings window: [Retyper](https://github.com/geragarazagh/retyper).
+Apple silicon.
 
 ## Install
 
@@ -14,4 +14,24 @@ retyper-cli start
 retyper-cli login on
 ```
 
-Then turn Retyper on in System Settings > Privacy & Security > Accessibility. `retyper-cli --help` lists every command.
+Or download [`Retyper.dmg`](https://github.com/geragarazagh/retyper-cli/releases/latest/download/Retyper.dmg).
+
+Then turn Retyper on in System Settings > Privacy & Security > Accessibility.
+
+## Commands
+
+```text
+Usage: retyper-cli fix [--from en|ru|uk] [--to en|ru|uk] [TEXT... | -]
+       retyper-cli exceptions list [--json]
+       retyper-cli exceptions add WORD...
+       retyper-cli exceptions remove WORD...
+       retyper-cli retype-key [KEY]     shows or sets the Retype key: option-twice (default), shift-twice,
+                                        command-twice, control-twice, off, or a shortcut such as ctrl+opt+r
+       retyper-cli login on|off         turns Open at Login on or off
+       retyper-cli start | stop         starts Retyper in the background / quits it
+       retyper-cli update               checks for an update now and installs it silently
+       retyper-cli status [--json]
+       retyper-cli --version | --help
+```
+
+The same app with its window: [Retyper](https://github.com/geragarazagh/retyper).
