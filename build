@@ -1,0 +1,159 @@
+#!/bin/zsh
+# Builds Retyper.app, the CLI edition (no window; github.com/geragarazagh/retyper-cli), in this folder. Works with Xcode Command Line Tools alone for ad-hoc local builds;
+# full Xcode in /Applications is used for the icon (actool, Icon Composer: Assets.car; required for Developer ID
+# signed releases).
+# Same recipe as #HEX, OCR, STT, HoldQ: Sparkle for updates, Icon Composer for the icon.
+# NAME and ID override it for test builds under another name.
+set -e
+cd "${0:A:h}"
+# It changes per release, not per build. VERSION and FEED override the two for the local silent-update test only.
+# The bundle id is the windowed Retyper's on purpose (com.geragaraza.sourcekey, the name before 0.1.1): its settings,
+# Exceptions and Accessibility grant carry over, and the cask keeps the two from being installed together (conflicts_with).
+version=${VERSION:-0.1} min=13.0 name=${NAME:-Retyper} id=${ID:-com.geragaraza.sourcekey}
+feed=${FEED:-https://github.com/geragarazagh/retyper-cli/releases/latest/download/appcast.xml}
+app=$name.app
+xc=${XCODE_CONTENTS:-/Applications/Xcode.app/Contents}
+has_xcode=0; [ -d "$xc/Developer" ] && [ -x "$xc/Applications/Icon Composer.app/Contents/Executables/ictool" ] && has_xcode=1
+if [ -n "${SIGN_ID:-}" ] && [ "$SIGN_ID" != - ] && [ $has_xcode -eq 0 ]; then
+  echo "Developer ID builds require full Xcode at $xc (for Assets.car)"; exit 1
+fi
+# A TRACE build writes typed words to stderr: it is never signed for release.
+[ -n "$TRACE" ] && [ -n "$SIGN_ID" ] && { echo "A TRACE build is not signed with a Developer ID"; exit 1; }
+tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+
+# Updates: Sparkle, from its release, checked against a pinned checksum. Only what a non-sandboxed app
+# runs goes into the bundle: no XPC services (they serve sandboxed apps), no headers, Apple silicon only.
+sparkle=2.10.1 sparkle_sha=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+if [ ! -d vendor/Sparkle.framework ]; then
+  mkdir -p vendor $tmp/sparkle
+  curl -fsSL -o $tmp/sparkle.tar.xz https://github.com/sparkle-project/Sparkle/releases/download/$sparkle/Sparkle-$sparkle.tar.xz
+  [ "$(shasum -a 256 $tmp/sparkle.tar.xz | cut -d' ' -f1)" = $sparkle_sha ] || { echo "Sparkle checksum mismatch"; exit 1; }
+  tar -xf $tmp/sparkle.tar.xz -C $tmp/sparkle Sparkle.framework
+  ditto $tmp/sparkle/Sparkle.framework vendor/Sparkle.framework
+fi
+# A vendor copy left from an older pin would ship silently: the version must match.
+[ "$(defaults read $PWD/vendor/Sparkle.framework/Resources/Info.plist CFBundleShortVersionString)" = $sparkle ] ||
+  { echo "vendor/Sparkle.framework is not $sparkle: delete vendor/ and build again"; exit 1; }
+mkdir -p "$app/Contents/Frameworks"
+sp=$app/Contents/Frameworks/Sparkle.framework
+ditto vendor/Sparkle.framework "$sp"
+rm -rf "$sp"/{XPCServices,Headers,PrivateHeaders,Modules} "$sp"/Versions/B/{XPCServices,Headers,PrivateHeaders,Modules}
+for b in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do
+  lipo "$sp/Versions/B/$b" -thin arm64 -output $tmp/thin && cp $tmp/thin "$sp/Versions/B/$b"
+done
+
+
+# An explicit minimum: by default swiftc targets this Mac's macOS version, and every older system
+# refuses to launch the result. Apple silicon only: Intel can't be tested on a Mac without Rosetta.
+# TRACE=1 makes a test build that reports every decision to stderr (core.swift, trace); never released.
+swiftc -O ${TRACE:+-DTRACE} -target arm64-apple-macos$min -F vendor -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+  -o "$app/Contents/MacOS/$name" main.swift cli.swift core.swift tty.swift manual.swift cycle.swift detect.swift updates.swift
+
+# The language data, lzfse-compressed (6.7 MB of text -> about 1.8 MB); detect.swift unpacks it at launch.
+cat > $tmp/pack.swift <<'SWIFT'
+import Foundation
+for p in CommandLine.arguments.dropFirst(2) {
+  let d = try! Data(contentsOf: URL(fileURLWithPath: p)) as NSData
+  try! (d.compressed(using: .lzfse) as Data).write(to: URL(fileURLWithPath: CommandLine.arguments[1] + "/" + (p as NSString).lastPathComponent + ".lzfse"))
+}
+SWIFT
+swiftc -O -o $tmp/pack $tmp/pack.swift
+mkdir -p "$app/Contents/Resources/data"
+$tmp/pack "$app/Contents/Resources/data" data/{en,ru,uk}.{words,ngram}
+cp data/LICENSE "$app/Contents/Resources/data/"
+
+# App icon, Apple's way (as in #HEX's build, where the reasons are written out): Icon Composer document -> actool ->
+# Assets.car (macOS 26+) and AppIcon.icns (macOS 13-15). One picture for both themes (icon.swift says why); the solid
+# fill under it only shows if the picture ever leaves a gap.
+# On Macs with Command Line Tools only (no Xcode.app), AppIcon.icns is packed from icon.swift's picture via
+# sips + iconutil, and docs/icon*.png are left as they are.
+if [ -f icon.swift ]; then
+  swiftc -O -o $tmp/icon icon.swift
+  mkdir -p $tmp/AppIcon.icon/Assets docs
+  $tmp/icon $tmp/AppIcon.icon/Assets
+  if [ $has_xcode -eq 1 ]; then
+    cat > $tmp/AppIcon.icon/icon.json <<'JSON'
+{
+  "fill" : { "solid" : "srgb:0.11765,0.11765,0.12549,1.00000" },
+  "groups" : [ { "layers" : [ { "name" : "key", "glass" : false, "image-name" : "key.png" } ],
+    "shadow" : { "kind" : "none", "opacity" : 0.5 }, "translucency" : { "enabled" : false, "value" : 0.5 } } ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}
+JSON
+    DEVELOPER_DIR=$xc/Developer xcrun actool $tmp/AppIcon.icon --compile "$PWD/$app/Contents/Resources" --platform macosx \
+      --minimum-deployment-target $min --app-icon AppIcon --output-partial-info-plist $tmp/icon.plist --target-device mac >/dev/null
+    for r in Default Dark; do
+      "$xc/Applications/Icon Composer.app/Contents/Executables/ictool" $tmp/AppIcon.icon --export-image --output-file $tmp/$r.png \
+        --platform macOS --rendition $r --width 206 --height 206 --scale 1 >/dev/null
+      sips -p 256 256 $tmp/$r.png --out docs/icon${${r:#Default}:+-dark}.png >/dev/null
+    done
+  else
+    echo "Note: Xcode not found at $xc; using iconutil fallback for AppIcon.icns."
+    mkdir -p $tmp/AppIcon.iconset
+    for sz in 16 32 128 256 512; do
+      sips -z $sz $sz $tmp/AppIcon.icon/Assets/key.png --out $tmp/AppIcon.iconset/icon_${sz}x${sz}.png >/dev/null
+      sips -z $((sz*2)) $((sz*2)) $tmp/AppIcon.icon/Assets/key.png --out $tmp/AppIcon.iconset/icon_${sz}x${sz}@2x.png >/dev/null
+    done
+    iconutil -c icns $tmp/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
+  fi
+fi
+cp LICENSE THIRD-PARTY-LICENSES.md "$app/Contents/Resources/"   # Sparkle's MIT license travels with it
+[ -f skills/retyper-cli/SKILL.md ] && cp skills/retyper-cli/SKILL.md "$app/Contents/Resources/SKILL.md"
+
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$id</string>
+<key>CFBundleName</key><string>$name</string>
+<key>CFBundleDisplayName</key><string>$name</string>
+<key>CFBundleExecutable</key><string>$name</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string></array>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleIconName</key><string>AppIcon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
+<key>LSUIElement</key><true/>
+<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+<key>LSMinimumSystemVersion</key><string>$min</string>
+<key>GitHubURL</key><string>https://github.com/geragarazagh/${(L)name}-cli</string>
+<key>SUFeedURL</key><string>$feed</string>
+<key>SUPublicEDKey</key><string>URlTczL/bZGecdDnRO3qHJgOYtOCe5FOPhKetm3FNqY=</string>
+<key>SURequireSignedFeed</key><true/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUAllowsAutomaticUpdates</key><true/>
+<key>SUAutomaticallyUpdate</key><true/>
+</dict></plist>
+PLIST
+
+mkdir "$app/Contents/Resources/en.lproj"   # English is the text in the code, and the only language
+
+mkdir -p "$app/Contents/Library/LaunchAgents"
+cat > "$app/Contents/Library/LaunchAgents/$id.login.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$id.login</string>
+<key>BundleProgram</key><string>Contents/MacOS/$name</string>
+<key>ProgramArguments</key><array><string>Contents/MacOS/$name</string><string>--login</string></array>
+<key>AssociatedBundleIdentifiers</key><array><string>$id</string></array>
+<key>RunAtLoad</key><true/>
+<key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict></plist>
+PLIST
+
+# Ad hoc unless SIGN_ID names a Developer ID certificate. Hardened runtime and a timestamp are what notarisation asks for.
+# Sparkle's parts are signed inside out, without --deep (Sparkle's own instructions). An ad hoc build has no team,
+# so dyld refuses the framework under library validation; only that build turns it off.
+sign=${SIGN_ID:--}; stamp=(); [ "$sign" = - ] || stamp=(--timestamp)
+ent=(); if [ "$sign" = - ]; then
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' $tmp/e.plist >/dev/null; ent=(--entitlements $tmp/e.plist)
+fi
+for p in "$sp/Versions/B/Autoupdate" "$sp/Versions/B/Updater.app" "$sp"; do codesign -f -s "$sign" $stamp --options runtime "$p"; done
+codesign -f -s "$sign" $stamp --options runtime $ent --identifier $id "$app"
+echo Done

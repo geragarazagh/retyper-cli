@@ -1,0 +1,101 @@
+// Retyper, the CLI edition: the same function as the windowed Retyper (github.com/geragarazagh/retyper) with no window at
+// all: every setting the window had is a command of retyper-cli (cli.swift), updates install themselves silently
+// (updates.swift). Nothing in the Dock or the menu bar; the work is core.swift.
+// The only permission is Accessibility (macOS 27: «Device Control and Data Access»), for the event tap and for posting
+// the retyped keys. No network except Sparkle's daily look at the update feed; no logs; the one file kept is Exceptions.txt.
+
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+startInBackgroundIfAtLogin()
+_ = MainActor.assumeIsolated { runRetyperCLI(CommandLine.arguments) }
+
+private var tapPort: CFMachPort?
+private weak var tapCore: Core?
+
+@MainActor func startTap(_ core: Core) -> Bool {
+    tapCore = core
+    let mask = [CGEventType.keyDown, .flagsChanged, .scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+    guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { proxy, type, event, _ in
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tapPort { CGEvent.tapEnable(tap: tapPort, enable: true) }
+            // Keys pressed while the tap was off are missing from the word: a fix would delete the wrong letters.
+            MainActor.assumeIsolated { tapCore?.reset("tap re-enabled") }
+            return Unmanaged.passUnretained(event)
+        }
+        // The callback runs on the main run loop, where the tap was added.
+        // nil from handle swallows the key; `tapCore?.handle(...) ?? pass` would have passed it anyway.
+        return MainActor.assumeIsolated {
+            guard let core = tapCore else { return Unmanaged.passUnretained(event) }
+            return core.handle(type, event, proxy)
+        }
+    }, userInfo: nil) else { return false }
+    tapPort = port
+    CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
+    return true
+}
+
+@MainActor final class App: NSObject, NSApplicationDelegate {
+    var core: Core!
+    var tapOn = false
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        let data = Bundle.main.resourceURL!.appendingPathComponent("data")
+        core = Core(dataDir: data)
+        Updates.shared.start()
+        // `retyper-cli retype-key` writes the setting and tells the running app to read it again (the window set it here).
+        // Delivered at once, as the input source notifications below are.
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(settingsChanged), name: rtSettingsChanged,
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
+        core.load { [weak self] in self?.tryTap() }
+
+        // Delivered at once: by default a background app gets distributed notifications coalesced, late or never
+        // (measured on 26: a ⌥Space switch brought none in 1.5 s, a switch from the menu one after 0.56 s).
+        let dn = DistributedNotificationCenter.default()
+        dn.addObserver(self, selector: #selector(sourceChanged), name: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+                       object: nil, suspensionBehavior: .deliverImmediately)
+        dn.addObserver(self, selector: #selector(sourcesChanged), name: NSNotification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
+                       object: nil, suspensionBehavior: .deliverImmediately)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated { self?.core.reset("app changed"); self?.core.cur = self?.core.index(of: Core.currentID()); self?.core.dropTrees(except: pid); if let pid { self?.core.frontPid = pid } }
+        }
+        if !AXIsProcessTrusted() { askAccess() }
+    }
+
+    @objc func sourceChanged() {
+        let id = Core.currentID()
+        trace("notification: current \(id ?? "-")")
+        guard let c = core.index(of: id) else { core.cur = nil; return }
+        if c != core.cur { core.switched(to: c, nil) }
+    }
+
+    @objc func sourcesChanged() { core.rebuild() }
+
+    @objc func settingsChanged() { core.manualKey = ManualKey.current }
+
+    // macOS's own question, which leads to Privacy & Security; asked at launch without the grant (no window to ask it again).
+    func askAccess() {
+        guard !AXIsProcessTrusted() else { return }
+        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+    }
+
+    // Accessibility can be granted at any moment, and macOS tells nobody: look every two seconds until it is.
+    func tryTap() {
+        guard !tapOn else { return }
+        if AXIsProcessTrusted() && startTap(core) { tapOn = true; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.tryTap() }
+    }
+
+    // Opened again (double-click, `open`) while running: there is no window to show, so nothing happens.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { false }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = App()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    app.run()
+}
