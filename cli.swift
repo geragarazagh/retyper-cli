@@ -37,13 +37,41 @@ let rtSettingsChanged = Notification.Name("com.geragaraza.sourcekey.cli.settings
 let rtUpdateRequest = Notification.Name("com.geragaraza.sourcekey.cli.update")
 let rtUpdateReply = Notification.Name("com.geragaraza.sourcekey.cli.update.reply")
 
-// Open at Login is a launchd agent (Contents/Library/LaunchAgents in the bundle) that passes --login. The agent's copy
-// only starts the app through `open` and exits, because launchd kills what it started when the agent is unregistered,
-// and `login off` would take the running app down with it (the windowed Retyper's way, window.swift there).
-func startInBackgroundIfAtLogin() {
-    guard CommandLine.arguments.contains("--login") else { return }
-    if !rtRunning() { rtOpen() }
-    exit(0)
+// Open at Login is a launchd agent (Contents/Library/LaunchAgents/<id>.login.plist in the bundle) that runs this binary
+// with --background and KeepAlive {Crashed = true}, Apple's standard way to keep a background app alive: launchd starts it
+// again within seconds after a crash (SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP), and only then; a clean quit (`stop`,
+// Sparkle's install), a Force Quit (SIGKILL) and a logout's SIGTERM leave it down (measured on HoldQ 2026-12-09; the
+// pattern: HHM dev/apps.md, «CLI editions»). launchd watches only what it started itself, so while the job is registered
+// the running copy must be the job's own:
+// - a copy started any other way (`open`, a double-click, Sparkle's relaunch after an update) asks launchd to start the
+//   job and exits; `launchctl kickstart` without -k does nothing when the job already runs, so there is one copy either way;
+// - the job's copy quits any other copy still running (an unwatched one started before `login on`).
+private var rtJobLabel: String { "\(rtID).login" }
+var rtIsJob: Bool { ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == rtJobLabel }
+
+// Asks launchd to start the login job (with restart: stop the running copy first and start it again); false when the
+// job is not loaded (Open at Login off, waiting for approval, or launchd refused it), and the caller then runs or starts
+// an unwatched copy, as with Open at Login off.
+@discardableResult func rtKickstart(restart: Bool = false) -> Bool {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    p.arguments = ["kickstart"] + (restart ? ["-k"] : []) + ["gui/\(getuid())/\(rtJobLabel)"]
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return false }
+    p.waitUntilExit()
+    return p.terminationStatus == 0
+}
+
+// Called when the binary runs as the app (no command): settles which copy runs, as above.
+@MainActor func joinLoginJob() {
+    if rtIsJob {
+        let others = rtOthers()
+        others.forEach { $0.terminate() }
+        if !rtWait(5, { others.allSatisfy(\.isTerminated) }) { others.forEach { $0.forceTerminate() } }
+    } else if rtLogin.status == .enabled, rtKickstart() {
+        exit(0)
+    }
 }
 
 private func retyperAnswersForItself() -> Bool {
@@ -461,9 +489,25 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
                 if rtLogin.status == .requiresApproval {
                     rtFail("Open at Login waits for approval: System Settings > General > Login Items & Extensions, turn \(rtName) on.")
                 }
+                // The job starts its own copy at once (RunAtLoad). A copy already running is quit first so the two never
+                // overlap: after an overlap LaunchServices answered every later `open` with error -600 (measured on
+                // HoldQ 2026-12-09). Already on: nothing is quit, the job's copy is the running one.
+                if rtLogin.status != .enabled && rtRunning() {
+                    rtOthers().forEach { $0.terminate() }
+                    guard rtWait(10, { !rtRunning() }) else { rtFail("\(rtName) did not quit; Open at Login left off.") }
+                }
                 try rtLogin.register()
             } else if rtLogin.status != .notRegistered {
+                // Removing the job makes launchd kill the copy it runs at once, by signal, with no quit path (measured on
+                // HoldQ 2026-12-09). Open at Login off asks for no quit, so a running copy is quit cleanly first, as
+                // `stop` does, and started again after, unwatched as any start with Open at Login off.
+                let wasRunning = rtRunning()
+                if wasRunning {
+                    rtOthers().forEach { $0.terminate() }
+                    guard rtWait(10, { !rtRunning() }) else { rtFail("\(rtName) did not quit; Open at Login left on.") }
+                }
                 try rtLogin.unregister()
+                if wasRunning { rtOpen() }
             }
         } catch {
             rtFail("Open at Login could not be turned \(on ? "on" : "off"): \(error.localizedDescription)")
@@ -473,7 +517,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
         print("openAtLogin: \(on ? "yes" : "no")"); exit(0)
     case "start":
         guard tail.isEmpty else { rtFail(usage) }
-        if !rtRunning() { rtOpen() }
+        if !rtRunning() && !(rtLogin.status == .enabled && rtKickstart()) { rtOpen() }
         guard rtWait(10, rtRunning) else { rtFail("\(rtName) did not start.") }
         print("running: yes"); exit(0)
     case "stop":

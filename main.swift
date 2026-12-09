@@ -8,8 +8,8 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
-startInBackgroundIfAtLogin()
 _ = MainActor.assumeIsolated { runRetyperCLI(CommandLine.arguments) }
+MainActor.assumeIsolated { joinLoginJob() }
 
 private var tapPort: CFMachPort?
 private weak var tapCore: Core?
