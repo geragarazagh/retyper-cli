@@ -9,7 +9,7 @@ cd "${0:A:h}"
 # It changes per release, not per build. VERSION and FEED override the two for the local silent-update test only.
 # The bundle id is the windowed Retyper's on purpose (com.geragaraza.sourcekey, the name before 0.1.1): its settings,
 # Exceptions and Accessibility grant carry over, and the cask keeps the two from being installed together (conflicts_with).
-version=${VERSION:-0.1} min=13.0 name=${NAME:-Retyper} id=${ID:-com.geragaraza.sourcekey}
+version=${VERSION:-0.2} min=13.0 name=${NAME:-Retyper} id=${ID:-com.geragaraza.sourcekey}
 feed=${FEED:-https://github.com/geragarazagh/retyper-cli/releases/latest/download/appcast.xml}
 app=$name.app
 xc=${XCODE_CONTENTS:-/Applications/Xcode.app/Contents}
