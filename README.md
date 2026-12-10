@@ -2,7 +2,7 @@
 
 # Retyper CLI
 
-Retyper without its window: a keyboard layout fixer for Mac, set from the command line by a person or an AI agent. A word typed in the wrong layout is retyped in the right one: ghbdtn becomes привет.
+Retyper without its window: a keyboard layout fixer for Mac, set from the command line by a person or an agent. A word typed in the wrong layout is retyped in the right one: ghbdtn becomes привет.
 
 Apple silicon.
 
