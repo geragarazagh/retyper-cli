@@ -319,8 +319,11 @@ let undoBySwitchMargin: Float = 4.5
         if let w = deferred, !(cmd || ctrl || opt) { deferred = nil; follow(w.new, from: w.old, proxy) }
 
         if cmd && code == kVK_ANSI_Z && !ctrl && !opt && !f.contains(.maskShift) {
+            // Only right after the fix: after another shortcut (⌘V, ⌘A, ⌥←) ⌘Z is the app's own, and our Backspaces
+            // would land in the pasted or selected text (2026-12-15).
+            let fresh = comboAt == nil
             comboAt = nil
-            if undo(proxy) { return true }
+            if fresh, undo(proxy) { return true }
             reset("⌘Z"); return false
         }
         if cmd || ctrl || opt {
