@@ -158,12 +158,13 @@ extension Core {
     func retype(_ proxy: CGEventTapProxy) {
         guard let d = detector, !secure() else { return }
         retypeApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // A shortcut since the last word or our last change (⌘A, ⌘V, ⌥←, a click in a menu): neither is what the caret
+        // touches any more, so neither is stepped (its Backspaces went to the selection or the pasted text, 2026-12-15).
+        if comboAt != nil { reset("shortcut before the Retype key") }
         // 1. Our last change (an automatic fix, a retype by the language key or by this key, or this key's way back),
         //    nothing typed since: the next step of the cycle.
         if let p = pending ?? again, p.start + p.count <= items.count { step(p, proxy); return }
         if let s = selPending { selPending = nil; DispatchQueue.main.async { self.stepSelection(s) }; return }
-        // A shortcut since the last word (⌘A, ⌘C, a click in a menu): the word is no longer what the caret touches.
-        if comboAt != nil { reset("shortcut before the Retype key") }
         // 2. A selection wins over the word typed before it (found 2026-11-11: text typed, then ⌘A and the key retyped
         // the old word). Accessibility answers after the callback, so the rest runs just after it.
         DispatchQueue.main.async { self.retypeAfter() }
