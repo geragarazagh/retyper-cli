@@ -190,7 +190,8 @@ extension Core {
         if case .text("", _) = sel, let app = NSWorkspace.shared.frontmostApplication, Core.isChromium(app), items.isEmpty {
             copySelection { [weak self] text in
                 // Monaco copies the whole line, ending in a line break, when nothing is selected: not a selection.
-                guard let self, let text, !text.isEmpty, !text.hasSuffix("\n") else { return }
+                // isNewline: in a CRLF file that break is the one Character "\r\n", which hasSuffix("\n") misses.
+                guard let self, let text, !text.isEmpty, text.last?.isNewline != true else { return }
                 self.startSelection(text, element: nil)
             }
             return
@@ -341,7 +342,7 @@ extension Core {
         // (the selection is read up to half a second later), if a password field took the focus, or if the selection
         // holds more than one line (security pass before 0.1, 2026-11-11). An app switch since clears selPending already.
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == retypeApp, !secure(),
-              !new.contains(where: { $0 == "\n" || $0 == "\t" || $0 == "\r" }) else { trace("selection not typed"); return }
+              !new.contains(where: { $0.isNewline || $0 == "\t" }) else { trace("selection not typed"); return }
         select(s.layout)
         reset("selection retyped")
         // The selection itself is typed over. Later the text is ours: still selected (set through Accessibility,
