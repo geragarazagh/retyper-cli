@@ -305,6 +305,9 @@ let undoBySwitchMargin: Float = 4.5
 
     /// True when the event was swallowed (and replaced by posted ones).
     private func keyDown(_ event: CGEvent, _ proxy: CGEventTapProxy) -> Bool {
+        // Our own window in front (the Exceptions field): a word typed there is meant as typed, «yt» added there came
+        // out «не» (2026-12-15). The layout is read again at the next app switch (main.swift).
+        if frontPid == getpid() { reset("own window"); return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let f = event.flags
         let cmd = f.contains(.maskCommand), ctrl = f.contains(.maskControl), opt = f.contains(.maskAlternate)
