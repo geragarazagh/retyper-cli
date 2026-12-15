@@ -132,7 +132,7 @@ extension Core {
         guard manualKey.key >= 0, Int(e.getIntegerValueField(.keyboardEventKeycode)) == manualKey.key,
               Core.carbonMods(e.flags) == manualKey.mods else { selPending = nil; return false }
         guard e.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return true }
-        comboAt = nil; clearTaps()
+        clearTaps()   // comboAt is left for retype(): a shortcut since our change resets the buffer there, not stepped
         trace("shortcut \(manualKey.title)")
         retype(proxy)
         return true
