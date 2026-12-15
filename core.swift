@@ -608,7 +608,15 @@ struct Exceptions {
         ((try? String(contentsOf: Exceptions.file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init).filter { !$0.isEmpty }
     }
 
+    /// The file exists but can't be read as UTF-8 text (another encoding, no permission): `list` reads it as empty.
+    static var unreadable: Bool {
+        FileManager.default.fileExists(atPath: file.path) && (try? String(contentsOf: file, encoding: .utf8)) == nil
+    }
+
     mutating func save(_ list: [String]) {
+        // add's rule for every caller (the window, retyper-cli): a list built from an unreadable file lacks its words,
+        // and saving it would replace them (or, empty, delete the file).
+        if Exceptions.unreadable { return }
         var seen = Set<String>()
         let clean = list.map(Exceptions.norm).filter { !$0.isEmpty && seen.insert($0).inserted }
         let fm = FileManager.default

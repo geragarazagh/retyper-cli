@@ -404,6 +404,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
         exit(0)
     case "add":
         guard !tail.isEmpty else { rtFail(usage) }
+        if Exceptions.unreadable { rtFail("\(Exceptions.file.path) can't be read as UTF-8 text; left as it is.") }
         var cur = exc.list
         var added: [String] = []
         for raw in tail {
@@ -416,6 +417,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
         exit(0)
     case "remove":
         guard !tail.isEmpty else { rtFail(usage) }
+        if Exceptions.unreadable { rtFail("\(Exceptions.file.path) can't be read as UTF-8 text; left as it is.") }
         let drop = Set(tail.map(Exceptions.norm))
         let before = exc.list
         let after = before.filter { !drop.contains(Exceptions.norm($0)) }
