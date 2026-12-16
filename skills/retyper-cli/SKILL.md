@@ -30,11 +30,11 @@ Retyper needs Accessibility: at its first start macOS asks; the user turns Retyp
 ## Commands
 
 - `retyper-cli fix [--from en|ru|uk] [--to en|ru|uk] [TEXT... | -]`: convert text with Retyper's detector (auto word by word, or forced with both `--from` and `--to`); `-` or no text reads stdin.
-- `retyper-cli exceptions list [--json] | add WORD... | remove WORD...`: words never fixed automatically (`~/Library/Application Support/Retyper/Exceptions.txt`, one lowercased word per line; the running app reloads it by itself). An undo (⌘Z, or switching back) adds the word too.
+- `retyper-cli exceptions list [--json] | add WORD... | remove WORD...`: words never fixed automatically (`~/Library/Application Support/Retyper/Exceptions.txt`, one lowercased word per line; the running app reloads it by itself). An undo by ⌘Z adds the word too; switching the layout back undoes a fix (and adds the word) only where the fix was a close call.
 - `retyper-cli retype-key [KEY]`: show or set the Retype key. `option-twice` (default; `default` sets it back), `shift-twice`, `command-twice`, `control-twice`, `off`, or a shortcut with ⌘, ⌥ or ⌃ (`ctrl+opt+r`, `⌃⌥R`, `cmd+shift+space`; a function key may stand alone: `f5`). The running app takes it at once. The language key (⌥Space or the system's own) also retypes the last word.
-- `retyper-cli login on|off`: Open at Login. If macOS asks for approval, the user turns Retyper on in System Settings > General > Login Items & Extensions.
+- `retyper-cli login on|off`: Open at Login. Run `login on` again after `brew upgrade --greedy`, which moves the app. If macOS asks for approval, the user turns Retyper on in System Settings > General > Login Items & Extensions.
 - `retyper-cli start` / `retyper-cli stop`: start in the background / quit.
-- `retyper-cli update`: check for an update now; a found one installs and Retyper restarts by itself. It also checks daily on its own.
+- `retyper-cli update`: check for an update now (Retyper must be running, else exit 1); a found one installs and Retyper restarts by itself. It also checks daily on its own.
 - `retyper-cli status [--json]`, `--version`, `--help`. Unknown flags exit 1.
 
 ## Customizing & rebuilding from source
