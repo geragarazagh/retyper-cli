@@ -167,7 +167,12 @@ extension Core {
         if let s = selPending { selPending = nil; DispatchQueue.main.async { self.stepSelection(s) }; return }
         // 2. A selection wins over the word typed before it (found 2026-11-11: text typed, then ⌘A and the key retyped
         // the old word). Accessibility answers after the callback, so the rest runs just after it.
-        DispatchQueue.main.async { self.retypeAfter() }
+        // One at a time: presses that come while a busy app keeps Accessibility waiting (up to 0.5 s a question) are one
+        // press. Queued one by one they held the main thread, and the key tap with it, for 20 s (stress run 2026-12-17: 31
+        // presses in a second over a busy app).
+        guard !retypeQueued else { return }
+        retypeQueued = true
+        DispatchQueue.main.async { self.retypeQueued = false; self.retypeAfter() }
     }
 
     func retypeAfter(asked: Bool = false) {

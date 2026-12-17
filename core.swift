@@ -81,6 +81,7 @@ let undoBySwitchMargin: Float = 4.5
     var recording: ((ManualKey?) -> Void)?
     var tapMod = 0, tapDownAt: CFTimeInterval = 0, lastTap: (mod: Int, at: CFTimeInterval)?
     var selPending: SelectionChange?
+    var retypeQueued = false        // a press of the Retype key waits for its turn (manual.swift)
     var retypeApp: pid_t?
     var treeAsked: Set<pid_t> = []  // apps whose Accessibility tree we asked for (manual.swift, askTree)
     var lineAt: (pid: pid_t, at: CFTimeInterval, line: Line)?   // tty.swift's answer for the app in front (line())
