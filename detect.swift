@@ -315,6 +315,9 @@ public final class Detector {
 
   /// Auto: at the end of a word typed in layout `t`.
   public func decide(_ keys: [Key], typed t: Int, _ ctx: Context, cyrillicPair: Bool = false) -> Verdict {
+    // A layout of a language with no model here (German, French, Polish…) cannot be judged: its reading scores -99, so
+    // every word typed in it lost to any other and was «fixed».
+    guard layouts[t].lang != nil else { return .right }
     let rs = readings(keys, asTyped: t)
     let shape = structural(rs[t].text, layouts[t])
     if shape == .hard || coreLen(rs[t].text) == 0 { return .right }
@@ -367,7 +370,9 @@ public final class Detector {
     let rs = readings(keys, asTyped: t)
     if rs[to].text == rs[t].text { return false }
     let d = rs[to].score - rs[t].score
-    if layouts[t].lang == nil || layouts[to].lang == nil { return true }
+    // Between layouts one of which has no model nothing can be compared: the switch only switches (the Retype key still
+    // converts by force).
+    if layouts[t].lang == nil || layouts[to].lang == nil { return false }
     // one letter and the language key right after it (no space): never a deliberate switch
     // (Spotlight: «н» typed for the «Y» of YouTube)
     if touching && coreLen(rs[t].text) <= 1 { return true }
