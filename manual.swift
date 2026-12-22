@@ -52,6 +52,13 @@ struct ManualKey: Equatable {
         return ManualKey(key: key, mods: mods)
     }
 
+    /// Shortcuts every app has: taken as the Retype key, copying or quitting would stop working everywhere.
+    var common: Bool {
+        guard mods == cmdKey || mods == cmdKey | shiftKey else { return false }
+        return [kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_S, kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P,
+                kVK_ANSI_F, kVK_ANSI_T, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_Comma, kVK_ANSI_Grave, kVK_Tab, kVK_Space, kVK_Return].contains(key)
+    }
+
     static func glyphs(_ mods: Int) -> String {
         (mods & controlKey != 0 ? "⌃" : "") + (mods & optionKey != 0 ? "⌥" : "") + (mods & shiftKey != 0 ? "⇧" : "") + (mods & cmdKey != 0 ? "⌘" : "")
     }
@@ -164,7 +171,11 @@ extension Core {
         let code = Int(e.getIntegerValueField(.keyboardEventKeycode)), mods = Core.carbonMods(e.flags)
         if code == kVK_Escape && mods == 0 { recording = nil; r(nil); return true }
         if mods & (cmdKey | optionKey | controlKey) == 0 && !(ManualKey.named[code]?.hasPrefix("F") ?? false) { NSSound.beep(); return true }
-        recording = nil; r(ManualKey(key: code, mods: mods))
+        let k = ManualKey(key: code, mods: mods)
+        // Pressed to get away, not to be recorded: it ends the recording and does what it always does.
+        if mods & cmdKey != 0, [kVK_ANSI_W, kVK_ANSI_Q, kVK_Tab].contains(code) { recording = nil; r(nil); return false }
+        if k.common { NSSound.beep(); return true }
+        recording = nil; r(k)
         return true
     }
 
