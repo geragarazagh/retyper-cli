@@ -306,7 +306,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     guard !detector.layouts.isEmpty else { rtFail("No keyboard layouts found.") }
     // The app corrects between the layouts switched on, and so does this: with only one kind of letters nothing can change.
     if Set(detector.layouts.map(\.script)).count < 2 {
-        FileHandle.standardError.write(Data("Only layouts switched on in System Settings are used, here: \(detector.layouts.map(\.lang).joined(separator: ", ")).\n".utf8))
+        FileHandle.standardError.write(Data("Only layouts switched on in System Settings are used, here: \(detector.layouts.compactMap(\.lang).joined(separator: ", ")).\n".utf8))
     }
 
     // Direct conversion when --from and --to are both specified.
