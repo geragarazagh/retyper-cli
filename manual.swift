@@ -474,7 +474,7 @@ extension Core {
         borrowed = nil
         let pb = NSPasteboard.general
         guard pb.changeCount == b.count else { return }
-        pb.prepareForNewContents(with: .currentHostOnly)
+        pb.clearContents()
         pb.writeObjects(b.items.map { pairs in
             let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
             i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
@@ -528,7 +528,9 @@ extension Core {
 
     func dropTrees(except front: pid_t?) {
         for pid in treeAsked where pid != front {
-            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXManualAccessibility" as CFString, kCFBooleanFalse)
+            let el = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(el, 0.5)
+            AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanFalse)
         }
         treeAsked = treeAsked.filter { $0 == front }
     }
@@ -587,7 +589,7 @@ extension Core {
         let start = CACurrentMediaTime()
         // The put-back is marked transient (nspasteboard.org), so clipboard history apps don't record it as a new copy.
         func restore() {
-            pb.prepareForNewContents(with: .currentHostOnly)
+            pb.clearContents()
             pb.writeObjects(saved.map { pairs in
                 let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
                 i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
