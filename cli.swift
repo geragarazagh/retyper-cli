@@ -304,9 +304,10 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     var opt = Options(); opt.autoCyrillicPair = true
     let detector = Detector(layoutIDs: Core.enabledLayoutIDs(), dataDir: dataDir, options: opt, shared: models)
     guard !detector.layouts.isEmpty else { rtFail("No keyboard layouts found.") }
-    // The app corrects between the layouts switched on, and so does this: with only one kind of letters nothing can change.
-    if Set(detector.layouts.map(\.script)).count < 2 {
-        FileHandle.standardError.write(Data("Only layouts switched on in System Settings are used, here: \(detector.layouts.compactMap(\.lang).joined(separator: ", ")).\n".utf8))
+    // The app corrects between the layouts switched on, and so does this: with only one language of the three nothing can change.
+    let langs = Set(detector.layouts.compactMap(\.lang)).intersection(["en", "ru", "uk"])
+    if langs.count < 2 {
+        FileHandle.standardError.write(Data("Nothing to fix between: of en, ru and uk only \(langs.first ?? "none") is switched on in System Settings > Keyboard.\n".utf8))
     }
 
     // Direct conversion when --from and --to are both specified.
