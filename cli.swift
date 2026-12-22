@@ -196,14 +196,15 @@ private func rtKeySpec(_ k: ManualKey) -> String {
     guard !name.isEmpty, let code = (0..<128).first(where: { ManualKey.keyName($0).uppercased() == name && Core.modOfKey($0) == 0 }) else { return nil }
     let fn = ManualKey.named[code]?.hasPrefix("F") ?? false
     guard mods & (cmdKey | optionKey | controlKey) != 0 || fn else { return nil }
-    return ManualKey(key: code, mods: mods)
+    let k = ManualKey(key: code, mods: mods)
+    return k.common ? nil : k
 }
 
 @MainActor private func rtRetypeKey(_ args: [String], usage: String) -> Never {
     guard args.count <= 1 else { rtFail(usage) }
     if let v = args.first {
         guard let k = rtKeyParse(v) else {
-            rtFail("Not a Retype key: \(v). Use option-twice, shift-twice, command-twice, control-twice, off, default, or a shortcut with ⌘, ⌥ or ⌃ such as ctrl+opt+r (a function key may stand alone).")
+            rtFail("Not a Retype key: \(v). Use option-twice, shift-twice, command-twice, control-twice, off, default, or a shortcut with ⌘, ⌥ or ⌃ such as ctrl+opt+r (a function key may stand alone), but none that apps use themselves (⌘C, ⌘Q…).")
         }
         rtKeyWrite(k)
     }
