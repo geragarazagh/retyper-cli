@@ -162,13 +162,35 @@ let undoBySwitchMargin: Float = 4.5
 
     func rebuild() {
         guard !models.isEmpty else { return }
+        let last = lastCyr.flatMap { detector?.layouts[$0].id }
         Detector.layoutCache = [:]
         var o = Options(); o.autoCyrillicPair = true
         detector = Detector(layoutIDs: Core.enabledLayoutIDs(), dataDir: dataDir, options: o, shared: models)
         reset("layouts")
         cur = index(of: Core.currentID())
-        lastCyr = detector?.layouts.indices.first { detector?.layouts[$0].script == .cyrillic }
+        // The Cyrillic layout in use, else the one used last before the change, else the first in the list.
+        let cyr = detector?.layouts.indices.filter { detector?.layouts[$0].script == .cyrillic } ?? []
+        lastCyr = cyr.first { $0 == cur } ?? cyr.first { detector?.layouts[$0].id == last } ?? cyr.first
         trace("layouts \(detector?.layouts.map { $0.id } ?? []) cur \(String(describing: cur))")
+    }
+
+    /// Another app came to the front (main.swift): nothing typed before belongs here, and this app may have a layout of
+    /// its own, which macOS has already selected.
+    func appChanged(_ pid: pid_t?) {
+        reset("app changed")
+        cur = index(of: Core.currentID())
+        if let cur, detector?.layouts[cur].script == .cyrillic { lastCyr = cur }
+        expectID = nil   // a layout of ours still announced late is not the person's next press of the language key
+        dropTrees(except: pid)
+        if let pid { frontPid = pid }
+    }
+
+    /// The system says the input source changed (main.swift).
+    func sourceChanged() {
+        let id = Core.currentID()
+        trace("notification: current \(id ?? "-")")
+        guard let c = index(of: id) else { cur = nil; reset("not a keyboard layout"); return }
+        if c != cur { switched(to: c, nil) } else { expectID = nil }
     }
 
     // MARK: state
