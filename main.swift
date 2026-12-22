@@ -99,7 +99,7 @@ private weak var tapCore: Core?
     private var looking = false
     func tryTap() {
         guard !tapOn, !looking else { return }
-        if AXIsProcessTrusted() && startTap(core) { tapOn = true; return }
+        if AXIsProcessTrusted() && startTap(core) { tapOn = true; UserDefaults.standard.removeObject(forKey: Access.restarted); return }
         Access.shared.look()
         looking = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.looking = false; self?.tryTap() }
