@@ -416,7 +416,7 @@ extension Core {
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))   // no entry in clipboard histories
-        pb.clearContents()
+        pb.prepareForNewContents(with: .currentHostOnly)
         pb.writeObjects([item])
         borrowed = (saved, pb.changeCount)
         select(s.layout)
@@ -464,7 +464,7 @@ extension Core {
         borrowed = nil
         let pb = NSPasteboard.general
         guard pb.changeCount == b.count else { return }
-        pb.clearContents()
+        pb.prepareForNewContents(with: .currentHostOnly)
         pb.writeObjects(b.items.map { pairs in
             let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
             i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
@@ -576,7 +576,7 @@ extension Core {
         let start = CACurrentMediaTime()
         // The put-back is marked transient (nspasteboard.org), so clipboard history apps don't record it as a new copy.
         func restore() {
-            pb.clearContents()
+            pb.prepareForNewContents(with: .currentHostOnly)
             pb.writeObjects(saved.map { pairs in
                 let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
                 i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
