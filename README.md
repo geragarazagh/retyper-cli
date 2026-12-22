@@ -14,7 +14,7 @@ retyper-cli start
 retyper-cli login on
 ```
 
-Or download [`Retyper.dmg`](https://github.com/geragarazagh/retyper-cli/releases/latest/download/Retyper.dmg).
+Or download [`Retyper.dmg`](https://github.com/geragarazagh/retyper-cli/releases/latest/download/Retyper.dmg); the command is then `/Applications/Retyper.app/Contents/MacOS/Retyper`.
 
 Then turn Retyper on in System Settings > Privacy & Security > Accessibility.
 
