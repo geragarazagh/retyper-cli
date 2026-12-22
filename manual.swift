@@ -173,7 +173,7 @@ extension Core {
         if mods & (cmdKey | optionKey | controlKey) == 0 && !(ManualKey.named[code]?.hasPrefix("F") ?? false) { NSSound.beep(); return true }
         let k = ManualKey(key: code, mods: mods)
         // Pressed to get away, not to be recorded: it ends the recording and does what it always does.
-        if mods & cmdKey != 0, [kVK_ANSI_W, kVK_ANSI_Q, kVK_Tab].contains(code) { recording = nil; r(nil); return false }
+        if mods == cmdKey, [kVK_ANSI_W, kVK_ANSI_Q, kVK_Tab].contains(code) { recording = nil; r(nil); return false }
         if k.common { NSSound.beep(); return true }
         recording = nil; r(k)
         return true
