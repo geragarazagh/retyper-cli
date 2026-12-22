@@ -318,7 +318,8 @@ public final class Detector {
     // (and when the two have the same letters and differ only in punctuation, the one used last
     // wins outright: the language decides the punctuation, not the reverse)
     if let lc = lastCyr, b.0 != lc, let o = cands.first(where: { $0.0 == lc }) {
-      if rs[o.0].text.filter({ $0.isLetter }) == rs[b.0].text.filter({ $0.isLetter }) { return rs[o.0].clean ? (o.0, b.1, b.0) : (o.0, o.1, o.0) }
+      if rs[o.0].text == rs[b.0].text { return (o.0, b.1, b.0) }
+      if rs[o.0].text.filter({ $0.isLetter }) == rs[b.0].text.filter({ $0.isLetter }) { return (o.0, o.1, o.0) }
       if b.1 - o.1 < opt.cyrTie { return (o.0, o.1, o.0) }
     }
     return (b.0, b.1, b.0)
@@ -366,19 +367,19 @@ public final class Detector {
       // The layout cannot change between words without a switch, so if this word is a mistake the
       // mistake may have begun a word or three earlier: words held as unsure, or ones that read the
       // same in both layouts (numbers), are fixed with it when together they make the stronger case.
-      var sum = d; var k = 0
-      for pk in ctx.prevRun.reversed().prefix(opt.backMax) {
-        k += 1
-        let prs = readings(pk, asTyped: t)
-        if structural(prs[t].text, layouts[t]) != .none { break }
-        if prs[a].text == prs[t].text { continue }        // same in both: rides along
-        let pd = prs[a].score - prs[t].score
-        guard pd > -0.5, prs[a].clean, coreLen(prs[t].text) > 0, prs[a].isWord || prs[a].shape >= opt.plausFloor else { break }
-        sum += pd
-        let joint = sum + opt.priorStart
-        if joint > odds {
-          odds = joint; back = k
-          if prs[to].text != prs[a].text { target = a }   // the earlier word tells the two Cyrillic layouts apart
+      // Written in `to`, judged by `a`: where the two differ the earlier words say which of them it was.
+      for j in to == a ? [to] : [to, a] {
+        var sum = d; var k = 0
+        for pk in ctx.prevRun.reversed().prefix(opt.backMax) {
+          k += 1
+          let prs = readings(pk, asTyped: t)
+          if structural(prs[t].text, layouts[t]) != .none { break }
+          if prs[j].text == prs[t].text { continue }        // same in both: rides along
+          let pd = prs[j].score - prs[t].score
+          guard pd > -0.5, prs[j].clean, coreLen(prs[t].text) > 0, prs[j].isWord || prs[j].shape >= opt.plausFloor else { break }
+          sum += pd
+          let joint = sum + opt.priorStart
+          if joint > odds { odds = joint; back = k; target = j }
         }
       }
     }
