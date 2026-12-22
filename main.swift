@@ -23,7 +23,7 @@ private weak var tapCore: Core?
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             // Switched off for being slow, or because the permission is gone: made anew, which only works with it. Keys
             // pressed meanwhile are missing from the word, and a fix would delete the wrong letters.
-            MainActor.assumeIsolated { tapCore?.reset("tap switched off"); (NSApp.delegate as? App)?.remakeTap() }
+            MainActor.assumeIsolated { tapCore?.reset("tap switched off"); DispatchQueue.main.async { (NSApp.delegate as? App)?.remakeTap() } }
             return Unmanaged.passUnretained(event)
         }
         // The callback runs on the main run loop, where the tap was added.
