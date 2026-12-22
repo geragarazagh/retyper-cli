@@ -11,6 +11,8 @@ import Carbon.HIToolbox
 _ = MainActor.assumeIsolated { runRetyperCLI(CommandLine.arguments) }
 MainActor.assumeIsolated { joinLoginJob() }
 
+if CommandLine.arguments.dropFirst() == ["--has-access"] { exit(AXIsProcessTrusted() ? 0 : 1) }   // access.swift
+
 private var tapPort: CFMachPort?
 private weak var tapCore: Core?
 
@@ -19,9 +21,9 @@ private weak var tapCore: Core?
     let mask = [CGEventType.keyDown, .flagsChanged, .scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
     guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { proxy, type, event, _ in
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tapPort { CGEvent.tapEnable(tap: tapPort, enable: true) }
-            // Keys pressed while the tap was off are missing from the word: a fix would delete the wrong letters.
-            MainActor.assumeIsolated { tapCore?.reset("tap re-enabled") }
+            // Switched off for being slow, or because the permission is gone: made anew, which only works with it. Keys
+            // pressed meanwhile are missing from the word, and a fix would delete the wrong letters.
+            MainActor.assumeIsolated { tapCore?.reset("tap switched off"); (NSApp.delegate as? App)?.remakeTap() }
             return Unmanaged.passUnretained(event)
         }
         // The callback runs on the main run loop, where the tap was added.
@@ -34,6 +36,13 @@ private weak var tapCore: Core?
     tapPort = port
     CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
     return true
+}
+
+@MainActor func stopTap() {
+    guard let port = tapPort else { return }
+    tapPort = nil
+    CGEvent.tapEnable(tap: port, enable: false)
+    CFMachPortInvalidate(port)   // takes its run loop source with it
 }
 
 @MainActor final class App: NSObject, NSApplicationDelegate {
@@ -65,6 +74,12 @@ private weak var tapCore: Core?
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.core.reset("another Space") }
         }
+        // Some app's Accessibility changed, perhaps this one's. The notification comes a moment before the change holds.
+        dn.addObserver(forName: Access.changed, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated { self?.remakeTap(); if self?.tapOn == false { Access.shared.look(now: true) } }
+            }
+        }
         if !AXIsProcessTrusted() { askAccess() }
     }
 
@@ -78,15 +93,24 @@ private weak var tapCore: Core?
 
     // macOS's own question, which leads to Privacy & Security; asked at launch without the grant (no window to ask it again).
     func askAccess() {
-        guard !AXIsProcessTrusted() else { return }
-        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        Access.shared.ask()
     }
 
-    // Accessibility can be granted at any moment, and macOS tells nobody: look every two seconds until it is.
+    // Accessibility can be granted at any moment: look every two seconds until it is (access.swift).
+    private var looking = false
     func tryTap() {
-        guard !tapOn else { return }
+        guard !tapOn, !looking else { return }
         if AXIsProcessTrusted() && startTap(core) { tapOn = true; return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.tryTap() }
+        Access.shared.look()
+        looking = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.looking = false; self?.tryTap() }
+    }
+
+    func remakeTap() {
+        guard tapOn else { return }
+        stopTap()
+        tapOn = startTap(core)
+        if !tapOn { tryTap() }
     }
 
     // Opened again (double-click, `open`) while running: there is no window to show, so nothing happens.
