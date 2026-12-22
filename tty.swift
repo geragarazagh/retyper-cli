@@ -63,6 +63,8 @@ enum TTY {
         for p in ps { kids[p.ppid, default: []].append(p) }
         var devs: [dev_t: Proc] = [:]
         var stack = kids[app] ?? []
+        // iTerm2's sessions that outlived a crash or an update of it: their server belongs to launchd by now.
+        if ps.contains(where: { $0.pid == app && $0.comm == "iTerm2" }) { for s in ps where s.comm.hasPrefix("iTermServer") { stack += kids[s.pid] ?? [] } }
         while let p = stack.popLast() {
             if p.tdev != -1, p.tdev != 0, devs[p.tdev] == nil { devs[p.tdev] = p }
             stack += kids[p.pid] ?? []
@@ -71,10 +73,16 @@ enum TTY {
         for p in ps { byPid[p.pid] = p }
         return devs.map { dev, p in
             let fg = byPid[p.tpgid]?.comm ?? ps.first { $0.pgid == p.tpgid }?.comm ?? "?"
-            guard let f = lflag(dev) else { return (dev, fg, .none) }
+            // A line that can't be read (another user's, after `login other`) may be waiting for a password.
+            guard let f = lflag(dev) else { return (dev, fg, .busy) }
             let echo = f & tcflag_t(ECHO) != 0, canon = f & tcflag_t(ICANON) != 0
             if !echo && canon { return (dev, fg, .password) }
-            if !echo && !canon && TTY.shells.contains(fg) { return (dev, fg, .prompt) }
+            // A shell at its prompt is alone in front, started by no other shell on this line. A script is not: it keeps the
+            // ssh or sudo it runs in its own group, or reads a secret itself (`read -s -n1`), with the same flags.
+            let group = ps.filter { $0.pgid == p.tpgid && $0.tdev == dev && !$0.comm.hasPrefix("gitstatusd") }   // a prompt's helper (powerlevel10k)
+            let parent = byPid[p.tpgid].flatMap { byPid[$0.ppid] }
+            let script = parent.map { $0.tdev == dev && TTY.shells.contains($0.comm) } ?? false
+            if !echo && !canon && !script && group.allSatisfy({ TTY.shells.contains($0.comm) }) && TTY.shells.contains(fg) { return (dev, fg, .prompt) }
             return (dev, fg, .busy)
         }
     }

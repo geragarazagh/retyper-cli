@@ -213,6 +213,8 @@ let undoBySwitchMargin: Float = 4.5
     /// 185 without it): a password is typed key by key, so the answer is ready well before its Return.
     func line() -> Line {
         let pid = frontPid
+        // An old «password» would swallow the first key typed after the prompt is over: measured here, now (about 2 ms).
+        if let l = lineAt, l.pid == pid, l.line == .password, CACurrentMediaTime() - l.at > 0.1 { lineAt = (pid, CACurrentMediaTime(), TTY.state(of: pid)) }
         let c = lineAt?.pid == pid ? lineAt : nil
         if !lineBusy, pid != 0, c == nil || CACurrentMediaTime() - c!.at > (c!.line == .none ? 2 : 0.1) {
             lineBusy = true
