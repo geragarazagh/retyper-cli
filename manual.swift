@@ -173,15 +173,21 @@ extension Core {
         // 1. Our last change (an automatic fix, a retype by the language key or by this key, or this key's way back),
         //    nothing typed since: the next step of the cycle.
         if let p = pending ?? again, p.start + p.count <= items.count { step(p, proxy); return }
-        if let s = selPending { selPending = nil; DispatchQueue.main.async { self.stepSelection(s) }; return }
+        // 3 s: a press never stays the last one, whatever became of the fence.
+        if let q = retypeQueued, CACurrentMediaTime() - q < 3 { return }
+        if let s = selPending { selPending = nil; queued { self.stepSelection(s) }; return }
         // 2. A selection wins over the word typed before it (found 2026-11-11: text typed, then ⌘A and the key retyped
         // the old word). Accessibility answers after the callback, so the rest runs just after it.
         // One at a time: presses that come while a busy app keeps Accessibility waiting (up to 0.5 s a question) are one
         // press. Queued one by one they held the main thread, and the key tap with it, for 20 s (stress run 2026-12-17: 31
         // presses in a second over a busy app).
-        guard !retypeQueued else { return }
-        retypeQueued = true
-        DispatchQueue.main.async { self.retypeQueued = false; self.retypeAfter() }
+        queued { self.retypeAfter() }
+    }
+
+    /// Just after the callback; presses made before it is done wait at the tap, before the fence, and are dropped there.
+    private func queued(_ act: @escaping () -> Void) {
+        retypeQueued = CACurrentMediaTime()
+        DispatchQueue.main.async { act(); self.fence { _ in self.retypeQueued = nil } }
     }
 
     func retypeAfter(asked: Bool = false) {
@@ -220,7 +226,14 @@ extension Core {
             let from = word[0].layout
             if word.allSatisfy({ $0.layout == from }) {
                 let a = Action(start: ws, count: word.count, orig: word, origLayout: from, auto: false, typed: d.layouts[from].read(d.bare(word.map { $0.key })))
-                if step(a, nil) { trace("retype key: word"); return }
+                let n = resets
+                fence { proxy in
+                    // Typed on meanwhile, the keys after the word go with it; the word itself must still stand as typed.
+                    guard self.resets == n, ws + word.count <= self.items.count, self.pending == nil,
+                          self.items[ws..<(ws + word.count)].allSatisfy({ $0.layout == from && $0.boundary == nil }) else { trace("retype key: typed on"); return }
+                    if self.step(a, proxy) { trace("retype key: word") } else { DispatchQueue.main.async { self.retypeSelection() } }
+                }
+                return
             }
         }
         // 4. A selection Accessibility can't see (Electron before its tree is on, apps without one).
@@ -369,14 +382,20 @@ extension Core {
         // holds more than one line (security pass before 0.1, 2026-11-11). An app switch since clears selPending already.
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == retypeApp, !secure() else { trace("selection not typed"); return }
         if new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
-        select(s.layout)
-        reset("selection retyped")
-        // The selection itself is typed over. Later the text is ours: still selected (set through Accessibility,
-        // which then failed), one Backspace takes it; typed by us, a Backspace a letter.
-        if !overSelection { for _ in 0..<(s0.selected ? 1 : old.count) { press(51, via: nil) } }
-        type(new, in: s.layout, nil)
+        // Escape and its like in a selection (a terminal's output, a control character in a file) are never typed.
+        guard !new.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { trace("control characters: not typed"); return }
+        let layout = s.layout, back = overSelection ? 0 : (s0.selected ? 1 : old.count), keys = keysSeen
         s.selected = false; s.element = nil
-        selPending = s
+        fence { [s] proxy in
+            guard self.keysSeen == keys else { trace("selection typed over meanwhile"); return }
+            self.select(layout)
+            self.reset("selection retyped")
+            // The selection itself is typed over. Later the text is ours: still selected (set through Accessibility,
+            // which then failed), one Backspace takes it; typed by us, a Backspace a letter.
+            for _ in 0..<back { self.press(51, via: proxy) }
+            self.type(new, in: layout, proxy)
+            self.selPending = s
+        }
     }
 
     // MARK: several lines

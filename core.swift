@@ -22,6 +22,7 @@ import Carbon.HIToolbox
 import ApplicationServices
 
 let ownMarker: Int64 = 0x4C61_796F_7574   // "Layout"
+let fenceMarker: Int64 = 0x4C61_796F_7575   // our own key that no app sees (Core.fence)
 
 #if TRACE
 func trace(_ s: @autoclosure () -> String) { FileHandle.standardError.write("\(String(format: "%.3f", CACurrentMediaTime())) \(s())\n".data(using: .utf8)!) }
@@ -89,7 +90,10 @@ let undoBySwitchMargin: Float = 4.5
     var tapMod = 0, tapDownAt: CFTimeInterval = 0, lastTap: (mod: Int, at: CFTimeInterval)?
     var selPending: SelectionChange?
     var borrowed: (items: [[(NSPasteboard.PasteboardType, Data)]], count: Int)?   // the clipboard while lines are pasted (manual.swift)
-    var retypeQueued = false        // a press of the Retype key waits for its turn (manual.swift)
+    var retypeQueued: CFTimeInterval?   // a press of the Retype key waits for its turn since then (manual.swift)
+    var fences: [(at: CFTimeInterval, act: (CGEventTapProxy) -> Void)] = []
+    var keysSeen = 0                // keys of the person's that passed the tap
+    var resets = 0
     var retypeApp: pid_t?
     var treeAsked: Set<pid_t> = []  // apps whose Accessibility tree we asked for (manual.swift, askTree)
     var lineAt: (pid: pid_t, at: CFTimeInterval, line: Line)?   // tty.swift's answer for the app in front (line())
@@ -196,6 +200,7 @@ let undoBySwitchMargin: Float = 4.5
     // MARK: state
 
     func reset(_ why: String) {
+        resets += 1
         blind = false
         if !items.isEmpty || pending != nil { trace("reset: \(why)") }
         items = []; runStart = 0; pending = nil; again = nil; settled = false; comboAt = nil; clicked = nil; deferred = nil; selPending = nil
@@ -303,12 +308,28 @@ let undoBySwitchMargin: Float = 4.5
         rewriteUntil = CACurrentMediaTime() + 1
     }
 
+    /// Runs `act` in the tap once every key pressed up to now has passed it. While the main thread waits for a busy app's
+    /// answer, keys pay up before the tap; Backspaces posted from outside it would land behind them, in the next word. So a
+    /// key of our own goes to the end of that line, and the edit is made when it comes through (review 2026-12-22).
+    func fence(_ act: @escaping (CGEventTapProxy) -> Void) {
+        let now = CACurrentMediaTime()
+        fences.removeAll { now - $0.at > 3 }   // Secure Input or a tap switched off kept them away
+        let s = CGEventSource(stateID: .privateState); s?.userData = fenceMarker
+        guard let e = CGEvent(keyboardEventSource: s, virtualKey: 127, keyDown: true) else { return }
+        e.flags = []
+        e.setIntegerValueField(.eventSourceUserData, value: fenceMarker)
+        fences.append((now, act))
+        e.post(tap: .cgSessionEventTap)
+    }
+
     // MARK: the tap
 
     /// nil swallows the event. Runs in the tap callback on the main thread.
     func handle(_ type: CGEventType, _ event: CGEvent, _ proxy: CGEventTapProxy) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
-        if event.getIntegerValueField(.eventSourceUserData) == ownMarker { return pass }
+        let mark = event.getIntegerValueField(.eventSourceUserData)
+        if mark == ownMarker { return pass }
+        if mark == fenceMarker { if !fences.isEmpty { fences.removeFirst().act(proxy) }; return nil }
         guard enabled, detector != nil else { return pass }
         switch type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
@@ -346,6 +367,7 @@ let undoBySwitchMargin: Float = 4.5
         // out «не» (2026-12-15). The layout is read again at the next app switch (main.swift).
         if frontPid == getpid() { reset("own window"); return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+        keysSeen += 1
         let f = event.flags
         // Globe with a letter (Globe+E, Globe+F) is a shortcut as much as ⌘ with one; arrows and F keys carry its flag too.
         let globe = f.contains(.maskSecondaryFn) && code < 51
