@@ -113,7 +113,12 @@ extension Core {
     func flagsChanged(_ e: CGEvent, _ proxy: CGEventTapProxy) {
         let code = Int(e.getIntegerValueField(.keyboardEventKeycode))
         let mod = Core.modOfKey(code), held = Core.carbonMods(e.flags), now = CACurrentMediaTime()
-        guard mod != 0 else { clearTaps(); return }            // Caps Lock, Fn, Globe
+        guard mod != 0 else {                                    // Caps Lock, Fn, Globe
+            // One of them may be the language key, and then the word must still be where it was typed: not after ⌘A or ⌘V.
+            if comboAt != nil || clicked == .menu { reset("shortcut before the language key") }
+            clicked = nil; clearTaps(); return
+        }
+        if clicked == .text { clicked = nil }
         if held == mod {                                         // this modifier down, alone
             if let l = lastTap, (l.mod != mod || now - l.at > 0.4) { lastTap = nil }
             tapMod = mod; tapDownAt = now
@@ -162,7 +167,8 @@ extension Core {
         retypeApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // A shortcut since the last word or our last change (⌘A, ⌘V, ⌥←, a click in a menu): neither is what the caret
         // touches any more, so neither is stepped (its Backspaces went to the selection or the pasted text, 2026-12-15).
-        if comboAt != nil { reset("shortcut before the Retype key") }
+        if comboAt != nil || clicked == .menu { reset("shortcut before the Retype key") }
+        clicked = nil
         dropCaps()
         // 1. Our last change (an automatic fix, a retype by the language key or by this key, or this key's way back),
         //    nothing typed since: the next step of the cycle.

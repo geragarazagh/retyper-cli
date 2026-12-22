@@ -68,6 +68,9 @@ let undoBySwitchMargin: Float = 4.5
     var again: Action?              // the Retype key took the span back as typed: pressed again, the cycle goes on
     var settled = false             // after an undo the next switch only switches
     var comboAt: CFTimeInterval?    // a key with ⌘ ⌃ or ⌥ came last: maybe the language key
+    var comboCode = 0, comboCmd = false     // that key, and whether ⌘ was with it
+    enum Clicked { case menu, text }
+    var clicked: Clicked?           // a click came last, on a menu or elsewhere; nil: a key did
     var expectID: String?           // the layout we selected ourselves
     var rewriteUntil: CFTimeInterval = 0
     var capsOffUntil: CFTimeInterval = 0    // Caps Lock was switched off a moment ago (caps.swift)
@@ -171,7 +174,7 @@ let undoBySwitchMargin: Float = 4.5
 
     func reset(_ why: String) {
         if !items.isEmpty || pending != nil { trace("reset: \(why)") }
-        items = []; runStart = 0; pending = nil; again = nil; settled = false; comboAt = nil; deferred = nil; selPending = nil
+        items = []; runStart = 0; pending = nil; again = nil; settled = false; comboAt = nil; clicked = nil; deferred = nil; selPending = nil
     }
 
     /// What the line of the app in front waits for (tty.swift), as last measured. The tap callback only reads it: the
@@ -290,7 +293,10 @@ let undoBySwitchMargin: Float = 4.5
             // the server was busy (6 s on a test machine, stress matrix 2026-11-27). Asked right after the click passes;
             // the main queue is drained before the next tap event, so a key typed after the click still finds the reset.
             let p = event.location
-            DispatchQueue.main.async { [weak self] in if !Core.onMenu(p) { self?.reset("click") } }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if Core.onMenu(p) { self.clicked = .menu } else { self.reset("click"); self.clicked = .text }
+            }
             return pass
         case .keyDown:
             if recordKey(event) { return nil }
@@ -322,6 +328,10 @@ let undoBySwitchMargin: Float = 4.5
         if let c = index(of: id), c != cur { switched(to: c, proxy) }
         else if index(of: id) == nil && cur != nil { cur = nil; reset("not a keyboard layout") }
         guard let cur else { return false }
+        // A menu clicked and no layout changed by it (the input menu clears this in switched()): Paste, Undo or Select All
+        // may have changed the text or the selection, and a fix's Backspaces would land there (review 2026-12-22).
+        if clicked == .menu { reset("menu command") }
+        clicked = nil
         if line() == .password { reset("password prompt"); return false }
         // The person let go of the language key's modifier and typed on before our wait noticed: retype first.
         if let w = deferred, !(cmd || ctrl || opt) { deferred = nil; follow(w.new, from: w.old, proxy) }
@@ -336,8 +346,10 @@ let undoBySwitchMargin: Float = 4.5
         }
         if cmd || ctrl || opt {
             // Perhaps the language key (⌥Space, ⌃Space…): nothing is decided until the next key or a layout change.
+            // Held down it repeats: still the same press.
+            if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return false }
             if comboAt != nil { reset("shortcut") }
-            comboAt = now; return false
+            comboAt = now; comboCode = code; comboCmd = cmd; return false
         }
         if comboAt != nil { comboAt = nil; reset("shortcut") }
         // A key already pressed when Caps Lock was switched off still says it is on: it is meant without.
@@ -514,10 +526,17 @@ let undoBySwitchMargin: Float = 4.5
         let old = cur
         cur = new
         if d.layouts[new].script == .cyrillic { lastCyr = new }
+        let click = clicked; clicked = nil
         if expectID == id { expectID = nil; return }
         expectID = nil
         again = nil
         if secure() { reset("secure input"); return }
+        // «Automatically switch to a document's input source»: a click into another window, or ⌘` and the like, changed the
+        // layout, not the person. Nothing there was typed in the wrong one (review 2026-12-22).
+        if click == .text { reset("the document's own layout"); return }
+        if comboAt != nil, comboCmd && comboCode != kVK_Space || comboCode == kVK_Tab, !Core.isLanguageKey(comboCode) {
+            reset("the window's own layout"); return
+        }
         if let c = comboAt, CACurrentMediaTime() - c > 0.6 { reset("shortcut") }
         comboAt = nil
         trace("switch \(old.map { d.layouts[$0].id } ?? "-") -> \(id)")
@@ -528,6 +547,12 @@ let undoBySwitchMargin: Float = 4.5
     }
 
     var deferred: (new: Int, old: Int?, at: CFTimeInterval)?
+
+    /// The key of macOS's own «Select the previous / next input source», when it was changed there.
+    static func isLanguageKey(_ code: Int) -> Bool {
+        let all = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys") ?? [:]
+        return ["60", "61"].contains { (((all[$0] as? [String: Any])?["value"] as? [String: Any])?["parameters"] as? [Int])?.dropFirst().first == code }
+    }
 
     static func modifiersHeld() -> Bool {
         !CGEventSource.flagsState(.combinedSessionState).intersection([.maskCommand, .maskAlternate, .maskControl]).isEmpty
