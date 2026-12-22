@@ -14,7 +14,7 @@
 // allows it). Electron and Chromium apps (VS Code, Slack…) build that tree only when asked
 // (AXManualAccessibility), so the Retype key asks for it in the app in front the first time. Where an app gives no
 // Accessibility text at all, the selection is copied with ⌘C and the clipboard put back as it was right after; a
-// clipboard history app may still keep that copy. A terminal's selection is its output, not text to replace: left alone.
+// clipboard history app may still keep that copy. Several lines are put back with ⌘V where Accessibility can't (paste()). A terminal's selection is its output, not text to replace: left alone.
 
 import AppKit
 import Carbon.HIToolbox
@@ -81,6 +81,8 @@ struct SelectionChange {
     var steps: [(layout: Int, out: String)] // the cycle (cycle.swift): each layout and the text it reads
     var at = -1                             // the step on screen; -1: orig
     var element: AXUIElement?               // replaced in place through Accessibility (and selected again)
+    var pasted = false                      // several lines, put in with ⌘V: the app's own ⌘Z takes them back
+    var tried = -1                          // the step last pasted and taken back (Detector.afterUndo)
     var selected = true                     // the text on screen is still selected (set through Accessibility, or not yet replaced)
     var now: String { at < 0 ? orig : steps[at].out }
     var layout: Int { at < 0 ? src : steps[at].layout }
@@ -161,6 +163,7 @@ extension Core {
         // A shortcut since the last word or our last change (⌘A, ⌘V, ⌥←, a click in a menu): neither is what the caret
         // touches any more, so neither is stepped (its Backspaces went to the selection or the pasted text, 2026-12-15).
         if comboAt != nil { reset("shortcut before the Retype key") }
+        dropCaps()
         // 1. Our last change (an automatic fix, a retype by the language key or by this key, or this key's way back),
         //    nothing typed since: the next step of the cycle.
         if let p = pending ?? again, p.start + p.count <= items.count { step(p, proxy); return }
@@ -255,7 +258,7 @@ extension Core {
         } else {
             select(p.origLayout)
             replace(from: p.start, with: p.orig + tail, typeIn: p.origLayout, proxy)
-            if p.auto { exceptions.add(p.typed) }
+            if p.auto { exceptions.add(p.typed); lessons.forget(p.typed) }
             p.at = -1
             pending = nil; again = p; settled = true
             trace("retype key: back")
@@ -327,7 +330,19 @@ extension Core {
     }
 
     /// Pressed again over the selection it changed: the next step, after the last back as typed, and round again.
-    func stepSelection(_ s: SelectionChange) { show(s, step: s.at + 1 < s.steps.count ? s.at + 1 : -1) }
+    func stepSelection(_ s: SelectionChange) {
+        if s.pasted { takeBack(s); return }
+        if s.tried >= 0 {
+            // Taken back a moment ago: the next language, if that text is still what is selected.
+            giveBack()
+            copySelection { [weak self] text in
+                guard let self, text == s.orig else { trace("the selection is another"); return }
+                self.show(s, step: Detector.afterUndo(tried: s.tried, of: s.steps.count))
+            }
+            return
+        }
+        show(s, step: s.at + 1 < s.steps.count ? s.at + 1 : -1)
+    }
 
     /// Puts step `next` (-1: the text as selected) where the selection's current text is, and selects its layout.
     func show(_ s0: SelectionChange, step next: Int) {
@@ -346,8 +361,8 @@ extension Core {
         // send a chat message or move the focus. So nothing is typed if the front app changed since the key was pressed
         // (the selection is read up to half a second later), if a password field took the focus, or if the selection
         // holds more than one line (security pass before 0.1, 2026-11-11). An app switch since clears selPending already.
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == retypeApp, !secure(),
-              !new.contains(where: { $0.isNewline || $0 == "\t" }) else { trace("selection not typed"); return }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == retypeApp, !secure() else { trace("selection not typed"); return }
+        if new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
         select(s.layout)
         reset("selection retyped")
         // The selection itself is typed over. Later the text is ours: still selected (set through Accessibility,
@@ -356,6 +371,78 @@ extension Core {
         type(new, in: s.layout, nil)
         s.selected = false; s.element = nil
         selPending = s
+    }
+
+    // MARK: several lines
+
+    /// A selection of several lines in an app that takes no text through Accessibility (Electron, Chromium, Safari):
+    /// typed, its line breaks would be Return, which sends a chat message. Pasted, they are only text. So the text goes on
+    /// the clipboard for a moment, ⌘V puts it over the selection, and what was on the clipboard comes back.
+    private func paste(_ text: String, _ s0: SelectionChange) {
+        var s = s0
+        // Never into a terminal: there a pasted line break runs the line. An app with a terminal in it (VS Code) is
+        // pasted into only where Accessibility said that the focus is a text to edit.
+        guard s.element != nil || TTY.state(of: frontPid) == .none else { trace("several lines: a terminal"); return }
+        let pb = NSPasteboard.general
+        // A password on the clipboard is not moved about (copySelection has the same rule).
+        guard !copying, pb.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) != true else { trace("several lines: the clipboard is in use"); return }
+        giveBack()
+        let saved = Core.contents(of: pb)
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))   // no entry in clipboard histories
+        pb.clearContents()
+        pb.writeObjects([item])
+        borrowed = (saved, pb.changeCount)
+        select(s.layout)
+        reset("selection retyped")
+        // 60 ms: an app that reads the clipboard straight after the change can still see the old text (as in STT).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self, NSWorkspace.shared.frontmostApplication?.processIdentifier == self.retypeApp, !self.secure() else { self?.giveBack(); return }
+            self.command(kVK_ANSI_V, "v")
+        }
+        // 2 s: a slow app reads the clipboard well after ⌘V, and would paste the old contents.
+        let count = pb.changeCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in if self?.borrowed?.count == count { self?.giveBack() } }
+        s.selected = false; s.pasted = true
+        selPending = s
+    }
+
+    /// Pressed again over pasted lines: the app's own Undo. Backspaces can't be counted here, an editor may indent or trim
+    /// what is pasted. Most apps select the text again then, so a further press goes on to the next language.
+    private func takeBack(_ s0: SelectionChange) {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == retypeApp, !secure() else { return }
+        var s = s0
+        command(kVK_ANSI_Z, "z")
+        s.tried = s.at; s.at = -1; s.pasted = false; s.selected = true
+        select(s.src)
+        reset("lines taken back")
+        selPending = s
+    }
+
+    /// ⌘ and a key as a keyboard sends them (see copySelection).
+    private func command(_ key: Int, _ letter: String) {
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Command), keyDown: down)
+            e?.type = .flagsChanged; e?.flags = down ? .maskCommand : []; post(e, nil)
+            if down { press(CGKeyCode(key), .maskCommand, text: letter, via: nil) }
+        }
+    }
+
+    private static func contents(of pb: NSPasteboard) -> [[(NSPasteboard.PasteboardType, Data)]] {
+        (pb.pasteboardItems ?? []).map { item in item.types.compactMap { t in item.data(forType: t).map { (t, $0) } } }
+    }
+
+    /// The clipboard as it was before paste(), unless something else was copied meanwhile: then that stays.
+    func giveBack() {
+        guard let b = borrowed else { return }
+        borrowed = nil
+        let pb = NSPasteboard.general
+        guard pb.changeCount == b.count else { return }
+        pb.clearContents()
+        pb.writeObjects(b.items.map { pairs in
+            let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
+            i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
     }
 
     // MARK: Accessibility and the clipboard

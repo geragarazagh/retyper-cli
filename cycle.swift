@@ -113,3 +113,8 @@ extension Detector {
     return (src: src, steps: steps)
   }
 }
+
+extension Detector {
+  /// Several lines pasted and taken back (manual.swift, paste): the step of the cycle that comes next, round and round.
+  static func afterUndo(tried: Int, of steps: Int) -> Int { (tried + 1) % max(steps, 1) }
+}

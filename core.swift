@@ -47,6 +47,7 @@ struct Action {
     var margin: Float = 0   // log10 odds the fix won by
     var steps: [Int] = []   // the Retype key's cycle over the span (cycle.swift), built at its first press
     var at = -1             // index in steps of the layout the span shows now; -1: as typed
+    var caps = false        // a Caps Lock slip (caps.swift): `orig` still has the capitals, for ⌘Z
 }
 
 /// After an automatic fix, switching back undoes it only when the fix was a close call. A clear one («ghbdtn» →
@@ -69,7 +70,9 @@ let undoBySwitchMargin: Float = 4.5
     var comboAt: CFTimeInterval?    // a key with ⌘ ⌃ or ⌥ came last: maybe the language key
     var expectID: String?           // the layout we selected ourselves
     var rewriteUntil: CFTimeInterval = 0
+    var capsOffUntil: CFTimeInterval = 0    // Caps Lock was switched off a moment ago (caps.swift)
     var exceptions = Exceptions()
+    var lessons = Lessons()         // learned.swift
     let source: CGEventSource? = {
         let s = CGEventSource(stateID: .privateState)
         s?.userData = ownMarker
@@ -81,6 +84,7 @@ let undoBySwitchMargin: Float = 4.5
     var recording: ((ManualKey?) -> Void)?
     var tapMod = 0, tapDownAt: CFTimeInterval = 0, lastTap: (mod: Int, at: CFTimeInterval)?
     var selPending: SelectionChange?
+    var borrowed: (items: [[(NSPasteboard.PasteboardType, Data)]], count: Int)?   // the clipboard while lines are pasted (manual.swift)
     var retypeQueued = false        // a press of the Retype key waits for its turn (manual.swift)
     var retypeApp: pid_t?
     var treeAsked: Set<pid_t> = []  // apps whose Accessibility tree we asked for (manual.swift, askTree)
@@ -336,7 +340,10 @@ let undoBySwitchMargin: Float = 4.5
             comboAt = now; return false
         }
         if comboAt != nil { comboAt = nil; reset("shortcut") }
-        let key = Key(UInt16(code), f.contains(.maskShift), f.contains(.maskAlphaShift))
+        // A key already pressed when Caps Lock was switched off still says it is on: it is meant without.
+        let late = now < capsOffUntil && f.contains(.maskAlphaShift)
+        if late { event.flags.remove(.maskAlphaShift) }
+        let key = Key(UInt16(code), f.contains(.maskShift), f.contains(.maskAlphaShift) && !late)
 
         switch code {
         case kVK_Delete:
@@ -348,7 +355,7 @@ let undoBySwitchMargin: Float = 4.5
             settled = false
             return boundary(code, event, proxy)
         case 0..<51:
-            pending = nil; settled = false
+            learn(); pending = nil; settled = false
             items.append(Item(key: key, layout: cur, boundary: nil)); trim()
             // Pressed before our layout switch reached the system: give it the character of the layout now selected.
             if now < rewriteUntil, let d = detector {
@@ -370,7 +377,7 @@ let undoBySwitchMargin: Float = 4.5
     /// Space, Return or Tab: the auto fix happens here, before the key reaches the app (Return may send a message).
     private func boundary(_ code: Int, _ event: CGEvent, _ proxy: CGEventTapProxy) -> Bool {
         let ch: Character = code == kVK_Space ? " " : (code == kVK_Tab ? "\t" : "\n")
-        pending = nil
+        learn(); pending = nil
         // Return and Tab end a run: a back fix never reaches over them, since retyping one would press it again
         // (send the line, move to the next field).
         defer { if ch != " " { runStart = items.count } }
@@ -408,9 +415,17 @@ let undoBySwitchMargin: Float = 4.5
             while i > runStart, items[i - 1].boundary != nil { i -= 1 }
         }
         let ctx = Detector.Context(prevScreen: prevScreen, prevRun: prevRun, lastCyrillic: lastCyr)
+        if let slip = d.capsSlip(keys, typed: cur, ctx) {
+            retypeCaps(slip.keys, from: ws, in: slip.target, typed: typed, ch, event, proxy)
+            return true
+        }
         var v = d.decide(keys, typed: cur, ctx)
         // Latin ↔ Cyrillic first; Russian ↔ Ukrainian only when that finds nothing (as measured, «Detector» in the card).
         if !isWrong(v) { v = d.decide(keys, typed: cur, ctx, cyrillicPair: true) }
+        // A word the person has retyped by hand before (learned.swift), when the detector has nothing to say.
+        var taught = false
+        if !isWrong(v), let w = exceptions.written(typed), Learned.fits(after: prevScreen, typedIn: d.layouts[cur].script),
+           let t = d.layouts.indices.first(where: { $0 != cur && Learned.norm(d.layouts[$0].read(keys)) == w }) { v = .wrong(target: t, back: 0); taught = true }
         trace("word «\(typed)» prev «\(prevScreen ?? "-")» run \(prevRun.count) -> \(v)")
         guard case let .wrong(target, back) = v else { return plain() }
         let start = back > 0 && back <= starts.count ? starts[starts.count - back] : ws
@@ -426,11 +441,52 @@ let undoBySwitchMargin: Float = 4.5
         // Undo by switching back or ⌘Z is only offered after a Space: after Return or Tab the caret may be elsewhere.
         if ch == " " {
             let rs = d.readings(keys, asTyped: cur)
-            pending = Action(start: start, count: orig.count, orig: orig, origLayout: cur, auto: true, typed: typed, margin: rs[target].score - rs[cur].score)
+            pending = Action(start: start, count: orig.count, orig: orig, origLayout: cur, auto: true, typed: typed,
+                             margin: taught ? 0 : rs[target].score - rs[cur].score)   // 0: the language key takes it back too
         }
         runStart = items.count
         trim()
         return true
+    }
+
+    /// Caps Lock was on by accident (caps.swift): the word as it was meant, Caps Lock off, then the boundary key.
+    private func retypeCaps(_ keys: [Key], from ws: Int, in target: Int, typed: String, _ ch: Character, _ event: CGEvent, _ proxy: CGEventTapProxy) {
+        let orig = Array(items[ws...]), from = orig[0].layout
+        trace("Caps Lock slip «\(typed)»")
+        select(target)
+        replace(from: ws, with: keys.map { Item(key: $0, layout: target, boundary: nil) }, typeIn: target, proxy)
+        capsOffUntil = CACurrentMediaTime() + 1; rewriteUntil = capsOffUntil
+        let copy = event.copy()
+        copy?.setIntegerValueField(.eventSourceUserData, value: ownMarker)
+        copy?.tapPostEvent(proxy)
+        items.append(Item(key: Key(UInt16(event.getIntegerValueField(.keyboardEventKeycode)), false), layout: target, boundary: ch))
+        if ch == " " { pending = Action(start: ws, count: orig.count, orig: orig, origLayout: from, auto: true, typed: typed, caps: true) }
+        runStart = items.count
+        trim()
+        DispatchQueue.main.async { capsLockOff() }   // not in the tap: it asks the system
+    }
+
+    /// The person goes on from a Caps Lock slip with the language key or the Retype key: the capitals are no part of
+    /// that any more, only ⌘Z brings them back.
+    func dropCaps() {
+        guard pending?.caps == true else { return }
+        pending!.orig = pending!.orig.map { var x = $0; x.key.caps = false; return x }
+        pending!.typed = pending!.typed.lowercased()
+        pending!.caps = false
+        // Typed in the right layout, only the capitals were wrong: nothing for a way back to teach.
+        if items.indices.contains(pending!.start), items[pending!.start].layout == pending!.origLayout { pending!.auto = false }
+    }
+
+    /// The person goes on typing after a word retyped by hand: so it stays, and at the second time it is learned.
+    private func learn() {
+        guard let p = pending, !p.auto, !p.orig.contains(where: { $0.boundary != nil }), items.indices.contains(p.start) else { return }
+        let to = items[p.start].layout
+        guard to != p.origLayout, let l = Learned(typed: p.typed, written: detector?.layouts[to].read(p.orig.map { $0.key }) ?? ""), let d = detector else { return }
+        // What the detector fixes by itself needs no lesson: a person who presses the language key before every Space
+        // would fill the list with ordinary words.
+        let keys = p.orig.map { $0.key }, alone = Detector.Context(lastCyrillic: lastCyr)
+        if isWrong(d.decide(keys, typed: p.origLayout, alone)) || isWrong(d.decide(keys, typed: p.origLayout, alone, cyrillicPair: true)) { return }
+        if exceptions.written(l.typed) != l.written, lessons.add(l) { exceptions.learn(l); trace("learned «\(l.line)»") }
     }
 
     private func isWrong(_ v: Verdict) -> Bool { if case .wrong = v { return true }; return false }
@@ -442,7 +498,8 @@ let undoBySwitchMargin: Float = 4.5
         let back = tail.map { var x = $0; x.layout = p.origLayout; return x }
         select(p.origLayout)
         replace(from: p.start, with: p.orig + back, typeIn: p.origLayout, proxy)
-        exceptions.add(p.typed)
+        if !p.caps { exceptions.add(p.typed) }   // the word itself was right: «привет» is no exception
+        exceptions.add(p.typed); lessons.forget(p.typed)
         pending = nil; settled = true; runStart = items.count
         trace("⌘Z undo, remembered «\(p.typed)»")
         return true
@@ -490,6 +547,7 @@ let undoBySwitchMargin: Float = 4.5
     /// typed = undo), or the last word is retyped, or a selection converted.
     func follow(_ new: Int, from old: Int?, _ proxy: CGEventTapProxy?) {
         guard let d = detector, cur == new else { return }
+        dropCaps()
         defer { runStart = items.count }
         if settled { settled = false; trace("settled: only switch"); return }
 
@@ -501,7 +559,7 @@ let undoBySwitchMargin: Float = 4.5
             }
             if new == p.origLayout {
                 replace(from: p.start, with: p.orig + tail, typeIn: new, proxy)
-                if p.auto { exceptions.add(p.typed); trace("undo, remembered «\(p.typed)»") }
+                if p.auto { exceptions.add(p.typed); lessons.forget(p.typed); trace("undo, remembered «\(p.typed)»") }
                 pending = nil; settled = true
             } else {
                 let span = p.orig.map { var x = $0; if x.boundary == nil { x.layout = new }; return x }
@@ -583,6 +641,7 @@ struct Exceptions {
         return dir.appendingPathComponent("Exceptions.txt")
     }
     private(set) var words: Set<String> = []
+    private var learned: [String: String] = [:]   // «jr → ок» lines (learned.swift): typed to written
     private var stamp: Date?
 
     init() { reload() }
@@ -593,7 +652,19 @@ struct Exceptions {
         let attr = try? FileManager.default.attributesOfItem(atPath: Exceptions.file.path)
         stamp = attr?[.modificationDate] as? Date
         let text = (try? String(contentsOf: Exceptions.file, encoding: .utf8)) ?? ""
-        words = Set(text.split(separator: "\n").map { Exceptions.norm(String($0)) }.filter { !$0.isEmpty })
+        words = []; learned = [:]
+        for line in text.split(separator: "\n").map({ Exceptions.norm(String($0)) }) where !line.isEmpty {
+            if let l = Learned(line: line) { learned[l.typed] = l.written } else { words.insert(line) }
+        }
+    }
+
+    /// What a learned word is written as. Asked right after contains(), which has read the file again if it changed.
+    func written(_ typed: String) -> String? { learned[Learned.norm(typed)] }
+
+    /// Learned: it is no exception any more, and any other reading of it is forgotten.
+    mutating func learn(_ l: Learned) {
+        if Exceptions.unreadable { return }
+        save(list.filter { Learned(line: $0)?.typed != l.typed && Exceptions.norm($0) != l.typed } + [l.line])
     }
 
     mutating func contains(_ typed: String) -> Bool {
@@ -605,7 +676,8 @@ struct Exceptions {
     mutating func add(_ typed: String) {
         // A file that exists but can't be read is left alone: saving would replace the list with this one word.
         if FileManager.default.fileExists(atPath: Exceptions.file.path), (try? String(contentsOf: Exceptions.file, encoding: .utf8)) == nil { return }
-        var w = list; w.append(typed); save(w)
+        // A learned word taken back is an exception from then on, not both.
+        var w = list.filter { Learned(line: $0)?.typed != Exceptions.norm(typed) }; w.append(typed); save(w)
     }
 
     var list: [String] {
