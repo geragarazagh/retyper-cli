@@ -420,7 +420,12 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
         if Exceptions.unreadable { rtFail("\(Exceptions.file.path) can't be read as UTF-8 text; left as it is.") }
         let drop = Set(tail.map(Exceptions.norm))
         let before = exc.list
-        let after = before.filter { !drop.contains(Exceptions.norm($0)) }
+        // A learned word («jr → ок») goes by its line or by either of its two words.
+        let after = before.filter { w in
+            if drop.contains(Exceptions.norm(w)) { return false }
+            guard let l = Learned(line: w) else { return true }
+            return !drop.contains(l.typed) && !drop.contains(l.written) && !tail.contains { Learned(line: $0) == l }
+        }
         exc.save(after)
         let n = before.count - after.count
         print(n == 0 ? "None removed." : "Removed \(n) \(n == 1 ? "word" : "words").")
