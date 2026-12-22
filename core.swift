@@ -334,7 +334,11 @@ let undoBySwitchMargin: Float = 4.5
         clicked = nil
         if line() == .password { reset("password prompt"); return false }
         // The person let go of the language key's modifier and typed on before our wait noticed: retype first.
-        if let w = deferred, !(cmd || ctrl || opt) { deferred = nil; follow(w.new, from: w.old, proxy) }
+        // Unless another shortcut (⌥⌫, ⌥←) came in between: the word may be gone.
+        if let w = deferred, !(cmd || ctrl || opt) {
+            deferred = nil
+            if comboAt != nil { reset("shortcut") } else { follow(w.new, from: w.old, proxy) }
+        }
 
         if cmd && code == kVK_ANSI_Z && !ctrl && !opt && !f.contains(.maskShift) {
             // Only right after the fix: after another shortcut (⌘V, ⌘A, ⌥←) ⌘Z is the app's own, and our Backspaces
@@ -563,6 +567,7 @@ let undoBySwitchMargin: Float = 4.5
             guard let self, let w = self.deferred else { return }
             if Core.modifiersHeld() && CACurrentMediaTime() - w.at < 3 { self.waitForRelease(); return }
             self.deferred = nil
+            if self.comboAt != nil { self.reset("shortcut"); return }
             self.follow(w.new, from: w.old, nil)
         }
     }
