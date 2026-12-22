@@ -565,8 +565,11 @@ let undoBySwitchMargin: Float = 4.5
         // Undo by switching back or ⌘Z is only offered after a Space: after Return or Tab the caret may be elsewhere.
         if ch == " " {
             let rs = d.readings(keys, asTyped: cur)
+            // By the better reading of the same letters, as the detector judged it: «что» in the Ukrainian layout is Russian.
+            func letters(_ i: Int) -> String { rs[i].text.filter { $0.isLetter } }
+            let score = rs.indices.filter { letters($0) == letters(target) }.map { rs[$0].score }.max() ?? rs[target].score
             pending = Action(start: start, count: orig.count, orig: orig, origLayout: cur, auto: true, typed: word1,
-                             margin: taught ? 0 : rs[target].score - rs[cur].score)   // 0: the language key takes it back too
+                             margin: taught ? 0 : score - rs[cur].score)   // 0: the language key takes it back too
         }
         runStart = items.count
         trim()
