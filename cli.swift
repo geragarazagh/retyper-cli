@@ -280,13 +280,20 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
         case "--to":
             guard i + 1 < args.count else { rtFail(usage) }
             toLang = args[i + 1]; i += 2
+        case "--":   // what follows is text, whatever it looks like
+            textParts += args[(i + 1)...]; i = args.count
+        case let a where a.hasPrefix("--") && a.dropFirst(2).allSatisfy({ $0.isLetter }):
+            rtFail("Unknown flag \(a) (put -- before a text that begins with it).\n\(usage)")
         default:
             textParts.append(args[i]); i += 1
         }
     }
+    for l in [fromLang, toLang].compactMap({ $0 }) where !["en", "ru", "uk"].contains(l) { rtFail("No such language: \(l). Use en, ru or uk.") }
+    if toLang != nil && fromLang == nil { rtFail("--to needs --from: which layout was the text typed in?") }
     let input: String
     if textParts.isEmpty || textParts == ["-"] {
-        input = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+        guard let s = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) else { rtFail("The input is not UTF-8 text.") }
+        input = s
     } else {
         input = textParts.joined(separator: " ")
     }
@@ -304,11 +311,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
               let tIdx = detector.layouts.firstIndex(where: { $0.lang == tl }) else {
             rtFail("Layout not installed for --from \(fl) or --to \(tl).")
         }
-        let fromL = detector.layouts[fIdx], toL = detector.layouts[tIdx]
-        var out = ""
-        for ch in input {
-            if let k = fromL.key(for: ch) { out += toL.read(k) } else { out.append(ch) }
-        }
+        let out = detector.convert(input, fIdx, tIdx)
         print(out, terminator: textParts.isEmpty || textParts == ["-"] ? "" : "\n")
         exit(0)
     }
@@ -355,13 +358,18 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
             ctx.prevScreen = word; ctx.prevRun = []; wordIdxHistory = []; lastLayout = nil
             continue
         }
+        let bare = detector.bare(ks), plain = detector.layouts[t].read(bare)
+        if exc.has(plain) { ctx.prevScreen = word; ctx.prevRun = []; wordIdxHistory = []; continue }   // «yt!» for «yt»
         if lastLayout != nil && lastLayout != t { ctx.prevRun = []; wordIdxHistory = [] }
         lastLayout = t
 
         var verdict = detector.decide(ks, typed: t, ctx, cyrillicPair: false)
-        if case .right = verdict, detector.layouts[t].script == .cyrillic {
-            verdict = detector.decide(ks, typed: t, ctx, cyrillicPair: true)
-        }
+        // The app's own order (core.swift, boundary): Latin ↔ Cyrillic, Russian ↔ Ukrainian, then the words learned.
+        var wrong = false
+        if case .wrong = verdict { wrong = true }
+        if !wrong { verdict = detector.decide(ks, typed: t, ctx, cyrillicPair: true); if case .wrong = verdict { wrong = true } }
+        if !wrong, let w = exc.written(plain), Learned.fits(after: ctx.prevScreen, typedIn: detector.layouts[t].script),
+           let to = detector.layouts.indices.first(where: { $0 != t && Learned.norm(detector.layouts[$0].read(bare)) == w }) { verdict = .wrong(target: to, back: 0) }
         switch verdict {
         case .wrong(let target, let back):
             let fixed = detector.layouts[target].read(ks)
@@ -383,7 +391,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
         case .right:
             ctx.prevScreen = word
             if detector.layouts[t].script == .cyrillic { ctx.lastCyrillic = t }
-            ctx.prevRun = []; wordIdxHistory = []
+            ctx.prevRun.append(ks); wordIdxHistory.append(idx)   // «d 5 vfhnf»: the number rides along, as in the app
         }
     }
     let result = tokens.map(\.text).joined()
