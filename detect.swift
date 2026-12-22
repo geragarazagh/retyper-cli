@@ -298,8 +298,10 @@ public final class Detector {
     return nil
   }
 
-  /// Best alternative for the keys typed in layout `t`: (index, log10 odds alt:typed).
-  func best(_ rs: [Reading], _ t: Int, cyrillicPair: Bool, lastCyr: Int?) -> (Int, Float)? {
+  /// Best alternative for the keys typed in layout `t`: (index, log10 odds alt:typed, the reading to judge it by). The
+  /// last two differ from the first when two Cyrillic layouts give the same letters: «что» is a Russian word whichever of
+  /// them it is written in, and judged as Ukrainian it was left «xnj» when Ukrainian was used last (review 2026-12-22).
+  func best(_ rs: [Reading], _ t: Int, cyrillicPair: Bool, lastCyr: Int?) -> (Int, Float, Int)? {
     let tl = layouts[t]; let tr = rs[t]
     var cands: [(Int, Float)] = []; var pairBest: Float = -.infinity
     for r in rs where r.layout != t {
@@ -308,16 +310,19 @@ public final class Detector {
       if l.script != tl.script && cyrillicPair { continue }
       cands.append((r.layout, r.score - tr.score))
     }
-    guard var b = cands.max(by: { $0.1 < $1.1 }) else { return nil }
+    guard let b = cands.max(by: { $0.1 < $1.1 }) else { return nil }
     // Ukrainian typed on the Russian layout (or the reverse) is explained best by the other Cyrillic
     // layout, not by Latin: with the pair off such a word is left alone, never sent into Latin.
     if pairBest > b.1 { return nil }
     // two Cyrillic readings close together: the one used last wins
     // (and when the two have the same letters and differ only in punctuation, the one used last
     // wins outright: the language decides the punctuation, not the reverse)
-    if let lc = lastCyr, b.0 != lc, let o = cands.first(where: { $0.0 == lc }),
-       b.1 - o.1 < opt.cyrTie || rs[o.0].text.filter({ $0.isLetter }) == rs[b.0].text.filter({ $0.isLetter }) { b = o }
-    return b
+    if let lc = lastCyr, b.0 != lc, let o = cands.first(where: { $0.0 == lc }) {
+      // The same word on screen: judged by the better of the two. Other marks («б» in one is «,» in the other): by its own.
+      if rs[o.0].text == rs[b.0].text { return (o.0, b.1, b.0) }
+      if b.1 - o.1 < opt.cyrTie || rs[o.0].text.filter({ $0.isLetter }) == rs[b.0].text.filter({ $0.isLetter }) { return (o.0, o.1, o.0) }
+    }
+    return (b.0, b.1, b.0)
   }
 
   func coreLen(_ s: String) -> Int { s.filter { $0.isLetter }.count }
@@ -330,7 +335,7 @@ public final class Detector {
     let rs = readings(keys, asTyped: t)
     let shape = structural(rs[t].text, layouts[t])
     if shape == .hard || coreLen(rs[t].text) == 0 { return .right }
-    guard let (a, d) = best(rs, t, cyrillicPair: cyrillicPair, lastCyr: ctx.lastCyrillic) else { return .right }
+    guard let (to, d, a) = best(rs, t, cyrillicPair: cyrillicPair, lastCyr: ctx.lastCyrillic) else { return .right }
     if shape == .soft && !(rs[a].isWord && !(rs[t].isWord && rs[t].clean)) { return .right }
     let n = min(coreLen(rs[t].text), coreLen(rs[a].text))
     let same = scriptOf(ctx.prevScreen) == layouts[t].script
@@ -368,7 +373,7 @@ public final class Detector {
     // a word shorter than minLetters (one letter: в, и, я = d, b, z) is fixed only when the word
     // before it is already in the other script ("привет d" -> "привет в") or confirms it (back)
     let ctxAlt = scriptOf(ctx.prevScreen) == layouts[a].script
-    if odds > need && (n >= opt.minLetters || back > 0 || (opt.shortByContext && ctxAlt)) { return .wrong(target: a, back: back) }
+    if odds > need && (n >= opt.minLetters || back > 0 || (opt.shortByContext && ctxAlt)) { return .wrong(target: to, back: back) }
     if d < -opt.gateSpace { return .right }
     return .unsure
   }
