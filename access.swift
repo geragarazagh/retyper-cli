@@ -4,8 +4,9 @@
 //   (com.apple.accessibility.api, a notification every such app gets) and whenever macOS has switched the tap off:
 //   making one fails without the permission, which is the one answer that is never stale.
 // - Given: on macOS 27 a running process keeps the answer it got first, AXIsProcessTrusted stays false after the grant, and
-//   only a process started later sees it (measured on 27.2, 2026-11-15). So a fresh copy of the app is asked
-//   (--has-access), and once it says yes this one starts itself again.
+//   only a process started later sees it (measured on 27.2, 2026-11-15). After it was taken away and given back the process
+//   may say yes and still get no tap (27.2, 2026-12-22). So what counts is whether the tap is on; while it is off a fresh copy
+//   of the app is asked (--has-access), and once it says yes this one starts itself again.
 
 import AppKit
 import ApplicationServices
@@ -17,6 +18,10 @@ import ApplicationServices
     private var until = Date.distantPast
     static let restarted = "restartedForAccess"   // when; taken away once the keys are heard
     var windowShown: () -> Bool = { false }
+    var needed: () -> Bool = { true }   // the tap is off
+
+    /// Something says that the permission changed: looked at for a minute, since the answer may lag behind the news.
+    func changedNow() { until = max(until, Date().addingTimeInterval(60)) }
 
     /// macOS's own question, which leads to Privacy & Security; asked again whenever the window is opened without the grant.
     func ask() {
@@ -25,11 +30,10 @@ import ApplicationServices
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     }
 
-    /// Looks whether it was allowed meanwhile. `now`: something says it changed; else for ten minutes after the question,
-    /// then only at such a sign. Not twice in ten minutes: should a fresh copy and a restarted one ever disagree, this would
+    /// Looks whether it was allowed meanwhile: for ten minutes after the question and a minute after any news. Not twice in ten minutes: should a fresh copy and a restarted one ever disagree, this would
     /// start itself again for good.
-    func look(now: Bool = false) {
-        guard !asking, !AXIsProcessTrusted(), now || Date() < until,
+    func look() {
+        guard !asking, needed(), Date() < until,
               Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: Self.restarted) > 600, let exe = Bundle.main.executableURL else { return }
         asking = true
         DispatchQueue.global(qos: .utility).async {
@@ -39,7 +43,7 @@ import ApplicationServices
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.asking = false
-                    if yes && !AXIsProcessTrusted() { self.restart() }
+                    if yes && self.needed() { self.restart() }
                 }
             }
         }
