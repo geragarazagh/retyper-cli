@@ -605,6 +605,9 @@ let undoBySwitchMargin: Float = 4.5
     /// The person goes on typing after a word retyped by hand: so it stays, and at the second time it is learned.
     private func learn() {
         guard let p = pending, !p.auto, !p.orig.contains(where: { $0.boundary != nil }), items.indices.contains(p.start) else { return }
+        // Behind ssh, tmux or a script a password prompt cannot be seen (tty.swift), and what is learned stands as plain
+        // text in Exceptions.txt: nothing is learned there.
+        switch line() { case .busy, .password: return; default: break }
         let to = items[p.start].layout
         guard to != p.origLayout, let l = Learned(typed: p.typed, written: detector.map { $0.layouts[to].read($0.bare(p.orig.map { $0.key })) } ?? ""), let d = detector else { return }
         // What the detector fixes by itself needs no lesson: a person who presses the language key before every Space
