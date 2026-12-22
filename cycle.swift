@@ -84,9 +84,11 @@ extension Detector {
   }
 
   /// The keys of each word of a text typed in `src` (a word with a character `src` can't type is left out).
+  /// The first 300 tell the language of a text of any length; 100 000 took 5 s, with every key on the Mac waiting.
   public func selectionWords(_ text: String, _ src: Int) -> [[Key]] {
     var out: [[Key]] = []
-    for w in text.split(whereSeparator: { $0.isWhitespace }) where w.contains(where: { $0.isLetter }) {
+    for w in text.split(maxSplits: 2000, whereSeparator: { $0.isWhitespace }).prefix(2000) where w.count < 200 && w.contains(where: { $0.isLetter }) {
+      if out.count == 300 { break }
       var k: [Key] = []
       for c in w { guard let x = layouts[src].key(for: c) else { k = []; break }; k.append(x) }
       if !k.isEmpty { out.append(k) }

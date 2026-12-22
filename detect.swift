@@ -210,9 +210,9 @@ public final class Detector {
     let core = String(a[first...last])
     // inside the letters only an apostrophe or a hyphen between letters is allowed
     var parts: [String] = []; var cur = ""; var junk = 0
-    for (i, c) in core.enumerated() {
+    let ca = Array(core)
+    for (i, c) in ca.enumerated() {
       if isL(c) { cur.append(c); continue }
-      let ca = Array(core)
       if (c == "-" || m.isApostrophe(c)) && i > 0 && i < ca.count - 1 && isL(ca[i - 1]) && isL(ca[i + 1]) {
         if c == "-" { parts.append(cur); cur = "" } else { cur.append(m.lang == "uk" ? "ʼ" : "'") }
       } else { junk += 1; parts.append(cur); cur = "" }
