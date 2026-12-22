@@ -40,8 +40,7 @@ private weak var tapCore: Core?
 @MainActor func stopTap() {
     guard let port = tapPort else { return }
     tapPort = nil
-    CGEvent.tapEnable(tap: port, enable: false)
-    CFMachPortInvalidate(port)   // takes its run loop source with it
+    CFMachPortInvalidate(port)   // takes its run loop source with it; a tapEnable(false) would be told to the callback
 }
 
 @MainActor final class App: NSObject, NSApplicationDelegate {
@@ -74,11 +73,7 @@ private weak var tapCore: Core?
             MainActor.assumeIsolated { self?.core.reset("another Space") }
         }
         // Some app's Accessibility changed, perhaps this one's. The notification comes a moment before the change holds.
-        dn.addObserver(forName: Access.changed, object: nil, queue: .main) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                MainActor.assumeIsolated { self?.remakeTap(); if self?.tapOn == false { Access.shared.look(now: true) } }
-            }
-        }
+        dn.addObserver(self, selector: #selector(accessChanged), name: Access.changed, object: nil, suspensionBehavior: .deliverImmediately)
         if !AXIsProcessTrusted() { askAccess() }
     }
 
@@ -103,6 +98,13 @@ private weak var tapCore: Core?
         Access.shared.look()
         looking = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.looking = false; self?.tryTap() }
+    }
+
+    @objc func accessChanged() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.remakeTap()
+            if self?.tapOn == false { Access.shared.look(now: true) }
+        }
     }
 
     func remakeTap() {
