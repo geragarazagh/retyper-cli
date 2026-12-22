@@ -509,6 +509,7 @@ extension Core {
     /// else had turned it on (security pass before 0.1, left then; done 2026-11-13).
     func askTree(_ pid: pid_t) {
         let el = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(el, 0.5)
         var v: CFTypeRef?
         if AXUIElementCopyAttributeValue(el, "AXManualAccessibility" as CFString, &v) == .success, (v as? Bool) == true { return }
         AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanTrue)
