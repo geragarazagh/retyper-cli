@@ -325,6 +325,16 @@ public final class Detector {
     return (b.0, b.1, b.0)
   }
 
+  /// The keys of a word without the marks around it: «yt!», «(yt)» are «yt». A key that is a letter in any installed layout
+  /// is no mark (in Russian «,» is б and «.» is ю).
+  public func bare(_ keys: [Key]) -> [Key] {
+    func mark(_ k: Key) -> Bool { !layouts.contains { $0.read(k).contains(where: { $0.isLetter }) } }
+    var a = keys[...]
+    while let f = a.first, mark(f) { a = a.dropFirst() }
+    while let l = a.last, mark(l) { a = a.dropLast() }
+    return Array(a)
+  }
+
   func coreLen(_ s: String) -> Int { s.filter { $0.isLetter }.count }
 
   /// Auto: at the end of a word typed in layout `t`.

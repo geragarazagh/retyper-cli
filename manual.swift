@@ -219,7 +219,7 @@ extension Core {
             let word = Array(items[ws..<end])
             let from = word[0].layout
             if word.allSatisfy({ $0.layout == from }) {
-                let a = Action(start: ws, count: word.count, orig: word, origLayout: from, auto: false, typed: d.layouts[from].read(word.map { $0.key }))
+                let a = Action(start: ws, count: word.count, orig: word, origLayout: from, auto: false, typed: d.layouts[from].read(d.bare(word.map { $0.key })))
                 if step(a, nil) { trace("retype key: word"); return }
             }
         }

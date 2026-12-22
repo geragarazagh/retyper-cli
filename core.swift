@@ -452,7 +452,8 @@ let undoBySwitchMargin: Float = 4.5
         guard !word.isEmpty, word.allSatisfy({ $0.layout == cur }) else { return plain() }
         let keys = word.map { $0.key }
         let typed = d.layouts[cur].read(keys)
-        if exceptions.contains(typed) { trace("exception «\(typed)»"); return plain() }
+        let bare = d.bare(keys), word1 = d.layouts[cur].read(bare)   // without its marks: what exceptions and lessons are about
+        if exceptions.contains(typed) || exceptions.has(word1) { trace("exception «\(typed)»"); return plain() }
         // Words before it in this run, oldest first, and the word on screen just before it.
         var prevRun: [[Key]] = []; var prevScreen: String?
         var e = ws
@@ -462,6 +463,8 @@ let undoBySwitchMargin: Float = 4.5
         var i = e
         while i > runStart {
             let s = max(runStart, wordStart(before: i))
+            // A word to be left alone is left alone by a back fix too, and nothing before it is reached over it.
+            if exceptions.has(d.layouts[cur].read(d.bare(items[s..<i].map { $0.key }))) { break }
             if items[s..<i].allSatisfy({ $0.layout == cur && $0.boundary == nil }) { prevRun.insert(items[s..<i].map { $0.key }, at: 0); starts.insert(s, at: 0) } else { break }
             i = s
             while i > runStart, items[i - 1].boundary != nil { i -= 1 }
@@ -476,8 +479,8 @@ let undoBySwitchMargin: Float = 4.5
         if !isWrong(v) { v = d.decide(keys, typed: cur, ctx, cyrillicPair: true) }
         // A word the person has retyped by hand before (learned.swift), when the detector has nothing to say.
         var taught = false
-        if !isWrong(v), let w = exceptions.written(typed), Learned.fits(after: prevScreen, typedIn: d.layouts[cur].script),
-           let t = d.layouts.indices.first(where: { $0 != cur && Learned.norm(d.layouts[$0].read(keys)) == w }) { v = .wrong(target: t, back: 0); taught = true }
+        if !isWrong(v), let w = exceptions.written(word1), Learned.fits(after: prevScreen, typedIn: d.layouts[cur].script),
+           let t = d.layouts.indices.first(where: { $0 != cur && Learned.norm(d.layouts[$0].read(bare)) == w }) { v = .wrong(target: t, back: 0); taught = true }
         trace("word «\(typed)» prev «\(prevScreen ?? "-")» run \(prevRun.count) -> \(v)")
         guard case let .wrong(target, back) = v else { return plain() }
         let start = back > 0 && back <= starts.count ? starts[starts.count - back] : ws
@@ -493,7 +496,7 @@ let undoBySwitchMargin: Float = 4.5
         // Undo by switching back or ⌘Z is only offered after a Space: after Return or Tab the caret may be elsewhere.
         if ch == " " {
             let rs = d.readings(keys, asTyped: cur)
-            pending = Action(start: start, count: orig.count, orig: orig, origLayout: cur, auto: true, typed: typed,
+            pending = Action(start: start, count: orig.count, orig: orig, origLayout: cur, auto: true, typed: word1,
                              margin: taught ? 0 : rs[target].score - rs[cur].score)   // 0: the language key takes it back too
         }
         runStart = items.count
@@ -533,7 +536,7 @@ let undoBySwitchMargin: Float = 4.5
     private func learn() {
         guard let p = pending, !p.auto, !p.orig.contains(where: { $0.boundary != nil }), items.indices.contains(p.start) else { return }
         let to = items[p.start].layout
-        guard to != p.origLayout, let l = Learned(typed: p.typed, written: detector?.layouts[to].read(p.orig.map { $0.key }) ?? ""), let d = detector else { return }
+        guard to != p.origLayout, let l = Learned(typed: p.typed, written: detector.map { $0.layouts[to].read($0.bare(p.orig.map { $0.key })) } ?? ""), let d = detector else { return }
         // What the detector fixes by itself needs no lesson: a person who presses the language key before every Space
         // would fill the list with ordinary words.
         let keys = p.orig.map { $0.key }, alone = Detector.Context(lastCyrillic: lastCyr)
@@ -650,7 +653,7 @@ let undoBySwitchMargin: Float = 4.5
             let tail = Array(items[end...])
             let span = word.map { var x = $0; x.layout = new; return x }
             replace(from: ws, with: span + tail, typeIn: new, proxy)
-            pending = Action(start: ws, count: word.count, orig: word, origLayout: from, auto: false, typed: d.layouts[from].read(keys))
+            pending = Action(start: ws, count: word.count, orig: word, origLayout: from, auto: false, typed: d.layouts[from].read(d.bare(keys)))
             return
         }
         if items.isEmpty { convertSelection(to: new, from: old, proxy) }
@@ -737,6 +740,9 @@ struct Exceptions {
         if attr?[.modificationDate] as? Date != stamp { reload() }   // edited in the window or by hand
         return words.contains(Exceptions.norm(typed))
     }
+
+    /// The same without looking at the file again, right after contains().
+    func has(_ typed: String) -> Bool { words.contains(Exceptions.norm(typed)) }
 
     mutating func add(_ typed: String) {
         // A file that exists but can't be read is left alone: saving would replace the list with this one word.
