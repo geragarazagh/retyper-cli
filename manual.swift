@@ -32,14 +32,24 @@ struct ManualKey: Equatable {
     static var current: ManualKey {
         get {
             let d = UserDefaults.standard
-            guard d.object(forKey: "retypeKey") != nil else { return standard }
-            return ManualKey(key: d.integer(forKey: "retypeKey"), mods: d.integer(forKey: "retypeMods"))
+            guard let k = d.object(forKey: "retypeKey") as? Int else { return standard }
+            return valid(k, d.object(forKey: "retypeMods") as? Int ?? 0) ?? standard
         }
         set {
             let d = UserDefaults.standard
             if newValue == standard { d.removeObject(forKey: "retypeKey"); d.removeObject(forKey: "retypeMods") }
             else { d.set(newValue.key, forKey: "retypeKey"); d.set(newValue.mods, forKey: "retypeMods") }
         }
+    }
+
+    /// What the window or the command can have written; anything else (a hand-made `defaults write`) is nil: read as a key it
+    /// took the letter A in every app, and past 65535 it stopped the app at launch.
+    static func valid(_ key: Int, _ mods: Int) -> ManualKey? {
+        let all = cmdKey | optionKey | controlKey | shiftKey
+        guard (-2...127).contains(key), mods & ~all == 0 else { return nil }
+        if key == -1 && ![cmdKey, optionKey, controlKey, shiftKey].contains(mods) { return nil }
+        if key >= 0 && mods & (cmdKey | optionKey | controlKey) == 0 && !(named[key]?.hasPrefix("F") ?? false) { return nil }
+        return ManualKey(key: key, mods: mods)
     }
 
     static func glyphs(_ mods: Int) -> String {
