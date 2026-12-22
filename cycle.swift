@@ -89,17 +89,38 @@ extension Detector {
     var out: [[Key]] = []
     for w in text.split(maxSplits: 2000, whereSeparator: { $0.isWhitespace }).prefix(2000) where w.count < 200 && w.contains(where: { $0.isLetter }) {
       if out.count == 300 { break }
-      var k: [Key] = []
-      for c in w { guard let x = layouts[src].key(for: c) else { k = []; break }; k.append(x) }
-      if !k.isEmpty { out.append(k) }
+      let k = keys(of: w, in: src).compactMap { $0 }
+      if k.count == w.count { out.append(k) }
     }
     return out
   }
 
+  /// The keys of a word, nil for a character `src` can't type. A word all in capitals was typed with Caps Lock: in Latin
+  /// «,» shows no case, in Russian the same key is Б.
+  public func keys(of w: Substring, in src: Int) -> [Key?] {
+    let letters = w.filter { $0.isLetter }
+    let caps = letters.count > 1 && letters.allSatisfy { $0.isUppercase }
+    return w.map { c in
+      guard var k = layouts[src].key(for: c) else { return nil }
+      if caps, let low = layouts[src].key(for: Character(c.lowercased())) {
+        k = Key(low.code, low.shift, true)
+        if layouts[src].read(k) != String(c) { return layouts[src].key(for: c) }
+      }
+      return k
+    }
+  }
+
   /// What the keys of `text` (typed in `src`) give in layout `to`; a character `src` can't type stays as it is.
   public func convert(_ text: String, _ src: Int, _ to: Int) -> String {
-    var out = ""
-    for c in text { if let k = layouts[src].key(for: c) { let r = layouts[to].read(k); out += r.isEmpty ? String(c) : r } else { out.append(c) } }
+    var out = "", i = text.startIndex
+    while i < text.endIndex {
+      let space = text[i].isWhitespace
+      let end = text[i...].firstIndex { $0.isWhitespace != space } ?? text.endIndex, part = text[i..<end]
+      if space { out += part } else {
+        for (c, k) in zip(part, keys(of: part, in: src)) { if let k { let r = layouts[to].read(k); out += r.isEmpty ? String(c) : r } else { out.append(c) } }
+      }
+      i = end
+    }
     return out
   }
 
