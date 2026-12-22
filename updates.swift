@@ -73,7 +73,7 @@ extension URLSessionConfiguration {
     // state: progress (more follows), current, installing, error.
     private func reply(_ message: String, _ state: String, version: String? = nil) {
         guard asked, let id = askedID else { return }
-        if state != "progress" && state != "installing" { asked = false }
+        if state != "progress" { asked = false }
         say(message, state, version: version, to: id)
     }
 
