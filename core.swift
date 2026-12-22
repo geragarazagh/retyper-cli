@@ -362,7 +362,8 @@ let undoBySwitchMargin: Float = 4.5
         let now = CACurrentMediaTime()
         fences.removeAll { now - $0.at > 3 }   // Secure Input or a tap switched off kept them away
         let s = CGEventSource(stateID: .privateState); s?.userData = fenceMarker
-        guard let e = CGEvent(keyboardEventSource: s, virtualKey: 127, keyDown: true) else { return }
+        // F20: a code no key has (127) is thrown away on the way, measured on 27.2; the tap swallows this one.
+        guard let e = CGEvent(keyboardEventSource: s, virtualKey: CGKeyCode(kVK_F20), keyDown: true) else { return }
         e.flags = []
         e.setIntegerValueField(.eventSourceUserData, value: fenceMarker)
         fences.append((now, act))
