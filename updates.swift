@@ -26,6 +26,7 @@ extension URLSessionConfiguration {
     private var updater: SPUUpdater!
     private var asked = false   // the running check was asked by retyper-cli update, which waits for its replies
     private var found: String?  // the version that check found
+    private var received: UInt64 = 0, told = Date.distantPast
 
     func start() {
         let c: AnyClass = URLSessionConfiguration.self
@@ -54,14 +55,18 @@ extension URLSessionConfiguration {
     // reply carries the id of the request it answers, so a command hears only its own (two at once, or a stray poster).
     private var lastRequest: String?
     private var askedID: String?
+    private var refused: String?
 
     private func checkAsked(_ id: String) {
-        guard id != lastRequest else { return }
+        guard id != lastRequest, id != refused else { return }
+        // Another command's check is under way: this one is answered, the first keeps its replies.
+        guard updater != nil, updater.canCheckForUpdates else {
+            refused = id
+            return say(updater == nil ? "Updates are off (Sparkle did not start)." : "An update is already being checked or installed; try again in a minute.", "error", to: id)
+        }
         lastRequest = id
         asked = true
         askedID = id
-        guard updater != nil else { return reply("Updates are off (Sparkle did not start).", "error") }
-        guard updater.canCheckForUpdates else { return reply("An update is already being checked or installed; try again in a minute.", "error") }
         updater.checkForUpdates()
     }
 
@@ -69,6 +74,10 @@ extension URLSessionConfiguration {
     private func reply(_ message: String, _ state: String, version: String? = nil) {
         guard asked, let id = askedID else { return }
         if state != "progress" && state != "installing" { asked = false }
+        say(message, state, version: version, to: id)
+    }
+
+    private func say(_ message: String, _ state: String, version: String? = nil, to id: String) {
         var info: [String: String] = ["message": message, "state": state, "id": id]
         if let version { info["version"] = version }
         DistributedNotificationCenter.default().postNotificationName(rtUpdateReply, object: nil, userInfo: info, deliverImmediately: true)
@@ -98,6 +107,9 @@ extension URLSessionConfiguration {
             await MainActor.run { reply("Retyper \(appcastItem.displayVersionString) is only described, not downloadable.", "error") }
             return .dismiss
         }
+        // The daily check found one it could not put in by itself (the app's folder belongs to an administrator): going on would
+        // ask for a password out of nowhere, every day. `retyper-cli update` asks for it when the person does.
+        if !state.userInitiated && state.stage != .notDownloaded { return .dismiss }
         await MainActor.run {
             found = appcastItem.displayVersionString
             reply("Found Retyper \(appcastItem.displayVersionString); downloading…", "progress")
@@ -117,9 +129,15 @@ extension URLSessionConfiguration {
         await MainActor.run { reply("Update failed: \(error.localizedDescription)", "error") }
     }
 
-    nonisolated func showDownloadInitiated(cancellation: @escaping () -> Void) {}
+    nonisolated func showDownloadInitiated(cancellation: @escaping () -> Void) { MainActor.assumeIsolated { told = Date() } }
     nonisolated func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {}
-    nonisolated func showDownloadDidReceiveData(ofLength length: UInt64) {}
+    // A long download on a slow line: a sign of life every half a minute, for the command that waits.
+    nonisolated func showDownloadDidReceiveData(ofLength length: UInt64) {
+        MainActor.assumeIsolated {
+            received += length
+            if Date().timeIntervalSince(told) > 30 { told = Date(); reply("Downloaded \(received / 1024) KB…", "progress") }
+        }
+    }
     nonisolated func showDownloadDidStartExtractingUpdate() {}
     nonisolated func showExtractionReceivedProgress(_ progress: Double) {}
 
@@ -131,5 +149,8 @@ extension URLSessionConfiguration {
     nonisolated func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {}
     nonisolated func showUpdateInstalledAndRelaunched(_ relaunched: Bool) async {}
     nonisolated func showUpdateInFocus() {}
-    nonisolated func dismissUpdateInstallation() {}
+    // Also after every answer above, which has ended the request already; alone it means that the person said no.
+    nonisolated func dismissUpdateInstallation() {
+        MainActor.assumeIsolated { received = 0; reply("The update was cancelled.", "error") }
+    }
 }

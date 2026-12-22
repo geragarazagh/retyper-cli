@@ -220,7 +220,7 @@ private func rtKeySpec(_ k: ManualKey) -> String {
     guard rtRunning() else { rtFail("\(rtName) is not running; start it first: \(retyperCliName) start") }
     let before = rtAppBundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     let center = DistributedNotificationCenter.default()
-    var finished = false, heard = false, failed = false, installing: String?
+    var finished = false, heard = false, failed = false, installing: String?, last = Date()
     let request = ["id": UUID().uuidString]
     let token = center.addObserver(forName: rtUpdateReply, object: nil, queue: .main) { n in
         guard n.userInfo?["id"] as? String == request["id"] else { return }   // another command's replies
@@ -228,7 +228,7 @@ private func rtKeySpec(_ k: ManualKey) -> String {
         let state = n.userInfo?["state"] as? String ?? ""
         MainActor.assumeIsolated {
             print(text)
-            heard = true
+            heard = true; last = Date()
             if state == "installing" { installing = n.userInfo?["version"] as? String }
             if state == "error" { failed = true }
             if state != "progress" { finished = true }
@@ -238,7 +238,9 @@ private func rtKeySpec(_ k: ManualKey) -> String {
     // 2026-12-09: a request right after `start` was lost). The id makes the repeats one request for the app, and
     // the app answers only a request that carries one.
     var sent = Date.distantPast
-    let answered = rtWait(180) {
+    // Three minutes from its last word, not from the start: a download may take longer.
+    let answered = rtWait(3600) {
+        if Date().timeIntervalSince(last) > 180 { return true }
         if !heard && Date().timeIntervalSince(sent) >= 1 {
             center.postNotificationName(rtUpdateRequest, object: nil, userInfo: request, deliverImmediately: true)
             sent = Date()
@@ -246,7 +248,7 @@ private func rtKeySpec(_ k: ManualKey) -> String {
         return finished
     }
     center.removeObserver(token)
-    guard answered else { rtFail("No answer from \(rtName) in 3 minutes.") }
+    guard answered, finished else { rtFail("No answer from \(rtName) in 3 minutes.") }
     if failed { exit(1) }
     guard let installing else { exit(0) }
     let plist = rtAppBundle.bundleURL.appendingPathComponent("Contents/Info.plist")
