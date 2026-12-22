@@ -436,7 +436,7 @@ let undoBySwitchMargin: Float = 4.5
         // Unless another shortcut (⌥⌫, ⌥←) came in between: the word may be gone.
         if let w = deferred, !(cmd || ctrl || opt) {
             deferred = nil
-            if comboAt != nil { reset("shortcut") } else { follow(w.new, from: w.old, proxy) }
+            if comboAt != nil, comboCode != w.code { reset("shortcut") } else { follow(w.new, from: w.old, proxy) }
         }
 
         if cmd && code == Core.commandKey("z") && !ctrl && !opt && !f.contains(.maskShift) {
@@ -644,24 +644,29 @@ let undoBySwitchMargin: Float = 4.5
         // «Automatically switch to a document's input source»: a click into another window, or ⌘` and the like, changed the
         // layout, not the person. Nothing there was typed in the wrong one (review 2026-12-22).
         if click == .text { reset("the document's own layout"); return }
-        if comboAt != nil, comboCmd && comboCode != kVK_Space || comboCode == kVK_Tab, !Core.isLanguageKey(comboCode) {
+        // ⌘Space too, unless it is the language key: Spotlight may have a layout of its own.
+        if comboAt != nil, comboCmd || comboCode == kVK_Tab, !Core.isLanguageKey(comboCode, comboCmd) {
             reset("the window's own layout"); return
         }
         if let c = comboAt, CACurrentMediaTime() - c > 0.6 { reset("shortcut") }
+        let by = comboAt == nil ? -1 : comboCode
         comboAt = nil
         trace("switch \(old.map { d.layouts[$0].id } ?? "-") -> \(id)")
         // While ⌥ (or ⌘, ⌃) of the language key is still held, macOS's switching is not over: keys posted then made it
         // switch back (seen on 26, 8 ms later). So the retype waits for the modifiers to be let go, or for the next key.
-        if proxy == nil && Core.modifiersHeld() { deferred = (new, old, CACurrentMediaTime()); waitForRelease(); return }
+        if proxy == nil && Core.modifiersHeld() { deferred = (new, old, CACurrentMediaTime(), by); waitForRelease(); return }
         follow(new, from: old, proxy)
     }
 
-    var deferred: (new: Int, old: Int?, at: CFTimeInterval)?
+    var deferred: (new: Int, old: Int?, at: CFTimeInterval, code: Int)?   // code: the key that switched
 
     /// The key of macOS's own «Select the previous / next input source», when it was changed there.
-    static func isLanguageKey(_ code: Int) -> Bool {
+    static func isLanguageKey(_ code: Int, _ cmd: Bool) -> Bool {
         let all = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys") ?? [:]
-        return ["60", "61"].contains { (((all[$0] as? [String: Any])?["value"] as? [String: Any])?["parameters"] as? [Int])?.dropFirst().first == code }
+        return ["60", "61"].contains { id in
+            guard let p = ((all[id] as? [String: Any])?["value"] as? [String: Any])?["parameters"] as? [Int], p.count == 3 else { return false }
+            return p[1] == code && (p[2] & (1 << 20) != 0) == cmd   // NSEvent's flags: ⌘
+        }
     }
 
     static func modifiersHeld() -> Bool {
@@ -673,7 +678,7 @@ let undoBySwitchMargin: Float = 4.5
             guard let self, let w = self.deferred else { return }
             if Core.modifiersHeld() && CACurrentMediaTime() - w.at < 3 { self.waitForRelease(); return }
             self.deferred = nil
-            if self.comboAt != nil { self.reset("shortcut"); return }
+            if self.comboAt != nil, self.comboCode != w.code { self.reset("shortcut"); return }
             self.follow(w.new, from: w.old, nil)
         }
     }
