@@ -498,8 +498,7 @@ let undoBySwitchMargin: Float = 4.5
         let back = tail.map { var x = $0; x.layout = p.origLayout; return x }
         select(p.origLayout)
         replace(from: p.start, with: p.orig + back, typeIn: p.origLayout, proxy)
-        if !p.caps { exceptions.add(p.typed) }   // the word itself was right: «привет» is no exception
-        exceptions.add(p.typed); lessons.forget(p.typed)
+        if !p.caps { exceptions.add(p.typed); lessons.forget(p.typed) }   // the word itself was right: «привет» is no exception
         pending = nil; settled = true; runStart = items.count
         trace("⌘Z undo, remembered «\(p.typed)»")
         return true
