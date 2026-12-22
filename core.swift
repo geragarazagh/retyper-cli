@@ -412,7 +412,8 @@ let undoBySwitchMargin: Float = 4.5
     private func keyDown(_ event: CGEvent, _ proxy: CGEventTapProxy) -> Bool {
         // Our own window in front (the Exceptions field): a word typed there is meant as typed, «yt» added there came
         // out «не» (2026-12-15). The layout is read again at the next app switch (main.swift).
-        if frontPid == getpid() { reset("own window"); return false }
+        // The window takes the keyboard without bringing the app to the front, hence the second test.
+        if frontPid == getpid() || NSApp.windows.contains(where: { $0.isKeyWindow }) { reset("own window"); return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         keysSeen += 1
         let f = event.flags
