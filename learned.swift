@@ -21,10 +21,10 @@ struct Learned: Equatable {
         return nil
     }
 
-    /// Two letters at least on both sides, one word each, and no comma: the window's field ends a tag at one.
+    /// Two letters at least on both sides, one word each. A comma may be in it: it is the letter б («j,y → обн»).
     init?(typed: String, written: String) {
         let t = Learned.norm(typed), w = Learned.norm(written)
-        func fits(_ s: String) -> Bool { s.filter(\.isLetter).count >= 2 && s.count <= 40 && !s.contains { $0.isWhitespace || $0 == "," || $0 == "→" } }
+        func fits(_ s: String) -> Bool { s.filter(\.isLetter).count >= 2 && s.count <= 40 && !s.contains { $0.isWhitespace || $0 == "→" } }
         guard fits(t), fits(w), t != w else { return nil }
         self.typed = t; self.written = w
     }

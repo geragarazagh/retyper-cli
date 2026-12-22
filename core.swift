@@ -791,9 +791,13 @@ struct Exceptions {
 
     static func norm(_ s: String) -> String { s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// Of the file itself, not of a link to it, whose own date never moves.
+    private static func changedAt() -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: file.resolvingSymlinksInPath().path))?[.modificationDate] as? Date
+    }
+
     mutating func reload() {
-        let attr = try? FileManager.default.attributesOfItem(atPath: Exceptions.file.path)
-        stamp = attr?[.modificationDate] as? Date
+        stamp = Exceptions.changedAt()
         let text = (try? String(contentsOf: Exceptions.file, encoding: .utf8)) ?? ""
         words = []; learned = [:]
         for line in text.split(whereSeparator: \.isNewline).map({ Exceptions.norm(String($0)) }) where !line.isEmpty {
@@ -811,8 +815,7 @@ struct Exceptions {
     }
 
     mutating func contains(_ typed: String) -> Bool {
-        let attr = try? FileManager.default.attributesOfItem(atPath: Exceptions.file.path)
-        if attr?[.modificationDate] as? Date != stamp { reload() }   // edited in the window or by hand
+        if Exceptions.changedAt() != stamp { reload() }   // edited in the window or by hand
         return words.contains(Exceptions.norm(typed))
     }
 
@@ -835,9 +838,10 @@ struct Exceptions {
         FileManager.default.fileExists(atPath: file.path) && (try? String(contentsOf: file, encoding: .utf8)) == nil
     }
 
-    /// What a person entered, as entries: «yt sysctl» is two words (one line with a space could never match), «jr → ок» one.
+    /// What a person entered, as entries: «yt sysctl» is two words (one line with a space could never match), «jr → ок» one;
+    /// none for a pair that can't be learned («d → в», one letter).
     static func entries(_ s: String) -> [String] {
-        if Learned(line: s) != nil { return [norm(s)] }
+        if s.contains("→") || s.contains("->") { return Learned(line: s).map { [$0.line] } ?? [] }
         return s.split(whereSeparator: \.isWhitespace).map { norm(String($0)) }
     }
 
@@ -847,11 +851,12 @@ struct Exceptions {
         // and saving it would replace them (or, empty, delete the file).
         if Exceptions.unreadable { return false }
         var seen = Set<String>()
-        let clean = list.flatMap(Exceptions.entries).filter { !$0.isEmpty && seen.insert($0).inserted }
+        let clean = list.map(Exceptions.norm).filter { !$0.isEmpty && seen.insert($0).inserted }
         // Written through a link (the list kept in a synced folder), not over it.
         let fm = FileManager.default, file = Exceptions.file.resolvingSymlinksInPath()
         // The folder goes too when the list is empty, but only if nothing else is in it (rmdir refuses otherwise).
-        if clean.isEmpty { try? fm.removeItem(at: file); rmdir(Exceptions.file.deletingLastPathComponent().path) }
+        if clean.isEmpty, file.path != Exceptions.file.path, fm.fileExists(atPath: file.path) { try? "".write(to: file, atomically: true, encoding: .utf8) }   // the link's file stays, empty
+        else if clean.isEmpty { try? fm.removeItem(at: file); rmdir(Exceptions.file.deletingLastPathComponent().path) }
         else {
             try? fm.createDirectory(at: Exceptions.file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? (clean.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)

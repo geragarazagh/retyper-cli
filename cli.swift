@@ -269,7 +269,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
 @MainActor private func runFix(_ args: [String], usage: String) -> Never {
     var fromLang: String? = nil, toLang: String? = nil
     var textParts: [String] = []
-    var i = 0
+    var i = 0, literal = false   // literal: after --, a lone «-» is text too
     while i < args.count {
         switch args[i] {
         case "--from":
@@ -279,7 +279,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
             guard i + 1 < args.count else { rtFail(usage) }
             toLang = args[i + 1]; i += 2
         case "--":   // what follows is text, whatever it looks like
-            textParts += args[(i + 1)...]; i = args.count
+            textParts += args[(i + 1)...]; i = args.count; literal = true
         case let a where a.hasPrefix("--") && a.dropFirst(2).allSatisfy({ $0.isLetter }):
             rtFail("Unknown flag \(a) (put -- before a text that begins with it).\n\(usage)")
         default:
@@ -289,7 +289,8 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     for l in [fromLang, toLang].compactMap({ $0 }) where !["en", "ru", "uk"].contains(l) { rtFail("No such language: \(l). Use en, ru or uk.") }
     if toLang != nil && fromLang == nil { rtFail("--to needs --from: which layout was the text typed in?") }
     let input: String
-    if textParts.isEmpty || textParts == ["-"] {
+    let piped = textParts.isEmpty || textParts == ["-"] && !literal
+    if piped {
         guard let s = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) else { rtFail("The input is not UTF-8 text.") }
         input = s
     } else {
@@ -414,6 +415,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
         if Exceptions.unreadable { rtFail("\(Exceptions.file.path) can't be read as UTF-8 text; left as it is.") }
         var cur = exc.list
         var added: [String] = []
+        for raw in tail where Exceptions.entries(raw).isEmpty && !Exceptions.norm(raw).isEmpty { rtFail("Not a pair to learn: \(raw). Two letters at least on both sides, like «jr → ок».") }
         for w in tail.flatMap(Exceptions.entries) {
             guard !w.isEmpty else { continue }
             if !cur.map(Exceptions.norm).contains(w) { cur.append(w); added.append(w) }
@@ -424,7 +426,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     case "remove":
         guard !tail.isEmpty else { rtFail(usage) }
         if Exceptions.unreadable { rtFail("\(Exceptions.file.path) can't be read as UTF-8 text; left as it is.") }
-        let drop = Set(tail.map(Exceptions.norm))
+        let drop = Set(tail.map(Exceptions.norm) + tail.flatMap(Exceptions.entries))
         let before = exc.list
         // A learned word («jr → ок») goes by its line or by either of its two words.
         let after = before.filter { w in
