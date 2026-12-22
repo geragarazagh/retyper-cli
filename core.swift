@@ -1,5 +1,6 @@
 // core.swift: the word follows the layout.
-// A session event tap keeps the keys of the last few words in memory (never on disk, never sent anywhere). At the end of
+// A session event tap keeps the keys of the last few words in memory (never sent anywhere; on disk only the
+// words of Exceptions.txt: one undone with ⌘Z, or retyped by hand twice). At the end of
 // a word (Space, Return, Tab) the detector says whether it was typed in the wrong layout; if so the word is retyped and
 // the layout switched. When the person switches the layout themself right after a word (any way: ⌥Space, Globe, Caps
 // Lock, the menu), the word is retyped in the new layout unless it reads right as it is. Switching back, or ⌘Z, undoes.
@@ -11,7 +12,7 @@
 // - The detector takes about 50 µs a word (p99 150 µs), so it runs in the callback; the tap and every TIS call stay on
 //   the main thread (Text Input Sources asserts off it on macOS 14+).
 // - Only what the keys mean is kept: key code, Shift, Caps Lock and the layout they were typed in. The text on screen is
-//   read back from the layout (UCKeyTranslate), so nothing typed is ever stored as text.
+//   read back from the layout (UCKeyTranslate), so what is typed is not kept as text.
 // - Our own events carry a marker in eventSourceUserData and the tap passes them by.
 // - Secure Input (a password field): macOS gives the tap no keys at all, and the app types nothing while it is on.
 //   Terminals other than Terminal.app don't turn it on at a password prompt, so a terminal line waiting for a password
