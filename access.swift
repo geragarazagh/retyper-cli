@@ -14,25 +14,23 @@ import ApplicationServices
     static let shared = Access()
     static let changed = Notification.Name("com.apple.accessibility.api")
     private var asking = false
-    private var asked = false          // macOS's question was shown by this process: its own answer was no
     private var until = Date.distantPast
-    private static let launched = ProcessInfo.processInfo.systemUptime
+    static let restarted = "restartedForAccess"   // when; taken away once the keys are heard
     var windowShown: () -> Bool = { false }
 
     /// macOS's own question, which leads to Privacy & Security; asked again whenever the window is opened without the grant.
     func ask() {
         guard !AXIsProcessTrusted() else { return }
-        asked = true
         until = Date().addingTimeInterval(600)
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     }
 
     /// Looks whether it was allowed meanwhile. `now`: something says it changed; else for ten minutes after the question,
-    /// then only at such a sign. Not in the first minute unless asked here: should a fresh copy and a restarted one ever
-    /// disagree, this would start itself again for good.
+    /// then only at such a sign. Not twice in ten minutes: should a fresh copy and a restarted one ever disagree, this would
+    /// start itself again for good.
     func look(now: Bool = false) {
         guard !asking, !AXIsProcessTrusted(), now || Date() < until,
-              asked || ProcessInfo.processInfo.systemUptime - Self.launched > 60, let exe = Bundle.main.executableURL else { return }
+              Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: Self.restarted) > 600, let exe = Bundle.main.executableURL else { return }
         asking = true
         DispatchQueue.global(qos: .utility).async {
             let p = Process()
@@ -54,6 +52,7 @@ import ApplicationServices
         p.arguments = ["-c", "while /bin/kill -0 $0 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open -g \"$@\"", "\(getpid())", Bundle.main.bundlePath]
             + (windowShown() ? [] : ["--args", "--background"])
         p.environment = [:]
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.restarted)
         guard (try? p.run()) != nil else { return }
         NSApp.terminate(nil)
     }

@@ -108,6 +108,7 @@ private weak var tapCore: Core?
     func remakeTap() {
         guard tapOn else { return }
         stopTap()
+        core.reset("tap made anew")
         tapOn = startTap(core)
         if !tapOn { tryTap() }
     }
