@@ -100,6 +100,7 @@ let undoBySwitchMargin: Float = 4.5
     var lineBusy = false
     let ttyQueue = DispatchQueue(label: "tty", qos: .userInitiated)
     var frontPid: pid_t = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0   // kept by main.swift
+    var copiedByHand = false        // a real ⌘C or ⌘X while ours was under way
     var copying = false     // a ⌘C of the selection is under way (manual.swift, copySelection)   // the front app when the Retype key was pressed: typing waits for no app switch
 
     init(dataDir: URL) { self.dataDir = dataDir }
@@ -195,6 +196,30 @@ let undoBySwitchMargin: Float = 4.5
         trace("notification: current \(id ?? "-")")
         guard let c = index(of: id) else { cur = nil; reset("not a keyboard layout"); return }
         if c != cur { switched(to: c, nil) } else { expectID = nil }
+    }
+
+    /// The key that is ⌘Z, ⌘C or ⌘V in the layout in use: on Dvorak not the ones of QWERTY. Asked with ⌘, since a layout
+    /// may change with it («Dvorak – QWERTY ⌘», Russian). Kept per layout: the ⌘Z check runs in the tap.
+    private static var commandKeys: (id: String?, keys: [String: Int]) = (nil, [:])
+    static func commandKey(_ letter: String) -> Int {
+        let usual = ["z": kVK_ANSI_Z, "c": kVK_ANSI_C, "v": kVK_ANSI_V][letter] ?? 0
+        let id = currentID()
+        if commandKeys.id != id || id == nil {
+            commandKeys = (id, [:])
+            guard let list = TISCreateInputSourceList(selectedKeyboardFilter, false)?.takeRetainedValue() as? [TISInputSource], let s = list.first,
+                  let raw = TISGetInputSourceProperty(s, kTISPropertyUnicodeKeyLayoutData) else { return usual }
+            let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+            for code in 0..<51 {
+                var dead: UInt32 = 0, len = 0, chars = [UniChar](repeating: 0, count: 4)
+                data.withUnsafeBytes { p in
+                    _ = UCKeyTranslate(p.bindMemory(to: UCKeyboardLayout.self).baseAddress!, UInt16(code), UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8),
+                                       UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, 4, &len, &chars)
+                }
+                let c = String(utf16CodeUnits: chars, count: len)
+                if ["z", "c", "v"].contains(c), commandKeys.keys[c] == nil { commandKeys.keys[c] = code }
+            }
+        }
+        return commandKeys.keys[letter] ?? usual
     }
 
     // MARK: state
@@ -392,7 +417,7 @@ let undoBySwitchMargin: Float = 4.5
             if comboAt != nil { reset("shortcut") } else { follow(w.new, from: w.old, proxy) }
         }
 
-        if cmd && code == kVK_ANSI_Z && !ctrl && !opt && !f.contains(.maskShift) {
+        if cmd && code == Core.commandKey("z") && !ctrl && !opt && !f.contains(.maskShift) {
             // Only right after the fix: after another shortcut (⌘V, ⌘A, ⌥←) ⌘Z is the app's own, and our Backspaces
             // would land in the pasted or selected text (2026-12-15).
             let fresh = comboAt == nil
@@ -400,6 +425,7 @@ let undoBySwitchMargin: Float = 4.5
             if fresh, undo(proxy) { return true }
             reset("⌘Z"); return false
         }
+        if cmd, copying, code == kVK_ANSI_C || code == kVK_ANSI_X || Core.commandKey("c") == code { copiedByHand = true }
         if cmd || ctrl || opt {
             // Perhaps the language key (⌥Space, ⌃Space…): nothing is decided until the next key or a layout change.
             // Held down it repeats: still the same press.

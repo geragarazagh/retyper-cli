@@ -424,7 +424,7 @@ extension Core {
         // 60 ms: an app that reads the clipboard straight after the change can still see the old text (as in STT).
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
             guard let self, NSWorkspace.shared.frontmostApplication?.processIdentifier == self.retypeApp, !self.secure() else { self?.giveBack(); return }
-            self.command(kVK_ANSI_V, "v")
+            self.command(Core.commandKey("v"), "v")
         }
         // 2 s: a slow app reads the clipboard well after ⌘V, and would paste the old contents.
         let count = pb.changeCount
@@ -438,7 +438,7 @@ extension Core {
     private func takeBack(_ s0: SelectionChange) {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == retypeApp, !secure() else { return }
         var s = s0
-        command(kVK_ANSI_Z, "z")
+        command(Core.commandKey("z"), "z")
         s.tried = s.at; s.at = -1; s.pasted = false; s.selected = true
         select(s.src)
         reset("lines taken back")
@@ -481,7 +481,9 @@ extension Core {
         let appEl = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(appEl, 0.5)
         var f: CFTypeRef?
-        let el: AXUIElement? = AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &f) == .success && f != nil ? (f as! AXUIElement) : nil
+        var el: AXUIElement? = AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &f) == .success && f != nil ? (f as! AXUIElement) : nil
+        // A panel of another process over it (Spotlight, a launcher) has the keys: its text counts, not the document's behind.
+        if let (panel, _) = panelField() { el = panel }
         guard let el else { return .unknown }
         // The timeout is per element: without it the focused element's calls here and in setSelection waited the
         // system's 6 s on a busy app (stress matrix 2026-11-27).
@@ -554,9 +556,13 @@ extension Core {
         // A password copied from a password manager (marked concealed) is never put through a copy and a restore: the
         // restore would look like a new copy to the manager's timed clearing and to clipboard history apps.
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
-        if copying || pb.types?.contains(concealed) == true || NSWorkspace.shared.frontmostApplication?.processIdentifier != retypeApp
+        // A clipboard from the iPhone or another Mac is fetched when it is read, with every key here waiting for it.
+        let remote = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
+        // A terminal that answers no Accessibility: what is selected there is its output, not text to edit.
+        let terminal = line() != .none && !(NSWorkspace.shared.frontmostApplication.map(Core.isChromium) ?? false)
+        if copying || terminal || pb.types?.contains(remote) == true || pb.types?.contains(concealed) == true || NSWorkspace.shared.frontmostApplication?.processIdentifier != retypeApp
             || secure() { done(nil); return }
-        copying = true
+        copying = true; copiedByHand = false
         let saved = (pb.pasteboardItems ?? []).map { item in item.types.compactMap { t in item.data(forType: t).map { (t, $0) } } }
         let before = pb.changeCount
         // As a keyboard sends it: ⌘ down, C, ⌘ up. A bare C with the ⌘ flag copied nothing in TextEdit (14).
@@ -565,7 +571,7 @@ extension Core {
             e?.type = .flagsChanged; e?.flags = down ? .maskCommand : []; post(e, nil)
         }
         flags(true)
-        press(CGKeyCode(kVK_ANSI_C), .maskCommand, text: "c", via: nil)
+        press(CGKeyCode(Core.commandKey("c")), .maskCommand, text: "c", via: nil)
         flags(false)
         let start = CACurrentMediaTime()
         // The put-back is marked transient (nspasteboard.org), so clipboard history apps don't record it as a new copy.
@@ -577,8 +583,13 @@ extension Core {
         }
         func check() {
             let late = CACurrentMediaTime() - start >= 0.4
+            // The person's own ⌘C or ⌘X since: the clipboard is theirs, whatever it holds.
+            if copiedByHand { copying = false; done(nil); return }
             if pb.changeCount == before + 1 {
-                let text = pb.string(forType: .string)
+                var text = pb.string(forType: .string)
+                // With nothing selected some editors copy the whole line (VS Code, Sublime Text): no selection.
+                if let t = text, t.last?.isNewline == true, !t.dropLast().contains(where: { $0.isNewline }) { text = nil }
+                if pb.types?.contains(concealed) == true { copying = false; done(nil); return }   // a password manager's, not ours
                 restore()
                 trace("copied «\(text?.prefix(40) ?? "-")», clipboard restored")
                 copying = false
