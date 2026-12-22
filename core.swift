@@ -830,13 +830,19 @@ struct Exceptions {
         FileManager.default.fileExists(atPath: file.path) && (try? String(contentsOf: file, encoding: .utf8)) == nil
     }
 
+    /// What a person entered, as entries: «yt sysctl» is two words (one line with a space could never match), «jr → ок» one.
+    static func entries(_ s: String) -> [String] {
+        if Learned(line: s) != nil { return [norm(s)] }
+        return s.split(whereSeparator: \.isWhitespace).map { norm(String($0)) }
+    }
+
     /// False when the file does not say what it was given: a full disk, a locked file, a folder of another user.
     @discardableResult mutating func save(_ list: [String]) -> Bool {
         // add's rule for every caller (the window, retyper-cli): a list built from an unreadable file lacks its words,
         // and saving it would replace them (or, empty, delete the file).
         if Exceptions.unreadable { return false }
         var seen = Set<String>()
-        let clean = list.map(Exceptions.norm).filter { !$0.isEmpty && seen.insert($0).inserted }
+        let clean = list.flatMap(Exceptions.entries).filter { !$0.isEmpty && seen.insert($0).inserted }
         // Written through a link (the list kept in a synced folder), not over it.
         let fm = FileManager.default, file = Exceptions.file.resolvingSymlinksInPath()
         // The folder goes too when the list is empty, but only if nothing else is in it (rmdir refuses otherwise).

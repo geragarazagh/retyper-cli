@@ -416,8 +416,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
         if Exceptions.unreadable { rtFail("\(Exceptions.file.path) can't be read as UTF-8 text; left as it is.") }
         var cur = exc.list
         var added: [String] = []
-        for raw in tail {
-            let w = Exceptions.norm(raw)
+        for w in tail.flatMap(Exceptions.entries) {
             guard !w.isEmpty else { continue }
             if !cur.map(Exceptions.norm).contains(w) { cur.append(w); added.append(w) }
         }
