@@ -741,7 +741,8 @@ let undoBySwitchMargin: Float = 4.5
     /// selected; the same judgement as the automatic fix, over the whole selection. Text that reads right is left alone,
     /// so selecting a word and switching to type over it in the other language changes nothing.
     func convertSelection(to new: Int, from old: Int?, _ proxy: CGEventTapProxy?) {
-        guard AXIsProcessTrusted(), case let .text(text, el) = Core.selection(), !text.isEmpty,
+        // Inside the tap a key of the person's is on its way: it replaces the selection first, and the text would follow it.
+        guard proxy == nil, AXIsProcessTrusted(), case let .text(text, el) = Core.selection(), !text.isEmpty,
               let p = plan(text, preferred: new), var s = selectionCycle(text, preferred: new, first: p.target) else { return }
         retypeApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // The first step of the Retype key's cycle: that key pressed next goes on from here.

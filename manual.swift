@@ -405,10 +405,11 @@ extension Core {
         if new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
         // Escape and its like in a selection (a terminal's output, a control character in a file) are never typed.
         guard !new.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { trace("control characters: not typed"); return }
-        let layout = s.layout, back = overSelection ? 0 : (s0.selected ? 1 : old.count), keys = keysSeen
+        let layout = s.layout, back = overSelection ? 0 : (s0.selected ? 1 : old.count), keys = keysSeen, n = resets
         s.selected = false; s.element = nil
         fence { [s] proxy in
-            guard self.keysSeen == keys else { trace("selection typed over meanwhile"); return }
+            guard self.keysSeen == keys, self.resets == n, !self.secure(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == self.retypeApp else { trace("selection left meanwhile"); return }
             self.select(layout)
             self.reset("selection retyped")
             // The selection itself is typed over. Later the text is ours: still selected (set through Accessibility,
@@ -431,7 +432,8 @@ extension Core {
         guard s.element != nil || TTY.state(of: frontPid) == .none else { trace("several lines: a terminal"); return }
         let pb = NSPasteboard.general
         // A password on the clipboard is not moved about (copySelection has the same rule).
-        guard !copying, pb.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) != true else { trace("several lines: the clipboard is in use"); return }
+        guard !copying, pb.types?.contains(NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")) != true,
+              pb.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) != true else { trace("several lines: the clipboard is in use"); return }
         giveBack()
         let saved = Core.contents(of: pb)
         let item = NSPasteboardItem()
@@ -582,8 +584,9 @@ extension Core {
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
         // A clipboard from the iPhone or another Mac is fetched when it is read, with every key here waiting for it.
         let remote = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
-        // A terminal that answers no Accessibility: what is selected there is its output, not text to edit.
-        let terminal = line() != .none && !(NSWorkspace.shared.frontmostApplication.map(Core.isChromium) ?? false)
+        // A terminal that answers no Accessibility: what is selected there is its output, not text to edit. By name: an editor
+        // with a terminal in it has a line too.
+        let terminal = ["org.alacritty", "com.github.wez.wezterm", "net.kovidgoyal.kitty", "dev.warp.Warp-Stable"].contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
         if copying || terminal || pb.types?.contains(remote) == true || pb.types?.contains(concealed) == true || NSWorkspace.shared.frontmostApplication?.processIdentifier != retypeApp
             || secure() { done(nil); return }
         copying = true; copiedByHand = false
