@@ -525,6 +525,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
         rtUpdate()
     case "login":
         guard tail.count == 1, let on = ["on": true, "off": false][tail[0]] else { rtFail(usage) }
+        let wasRunning = rtRunning()
         do {
             if on {
                 if rtLogin.status == .requiresApproval {
@@ -538,11 +539,10 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
                     guard rtWait(10, { !rtRunning() }) else { rtFail("\(rtName) did not quit; Open at Login left off.") }
                 }
                 try rtLogin.register()
-            } else if rtLogin.status != .notRegistered {
+            } else if rtLogin.status == .enabled || rtLogin.status == .requiresApproval {
                 // Removing the job makes launchd kill the copy it runs at once, by signal, with no quit path (measured on
                 // HoldQ 2026-12-09). Open at Login off asks for no quit, so a running copy is quit cleanly first, as
                 // `stop` does, and started again after, unwatched as any start with Open at Login off.
-                let wasRunning = rtRunning()
                 if wasRunning {
                     rtOthers().forEach { $0.terminate() }
                     guard rtWait(10, { !rtRunning() }) else { rtFail("\(rtName) did not quit; Open at Login left on.") }
@@ -551,15 +551,20 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
                 if wasRunning { rtOpen() }
             }
         } catch {
+            if wasRunning && !rtRunning() { rtOpen() }   // quit above for the change that did not come
             rtFail("Open at Login could not be turned \(on ? "on" : "off"): \(error.localizedDescription)")
         }
         let now = rtLogin.status == .enabled
+        if on && rtLogin.status == .requiresApproval {
+            if wasRunning && !rtRunning() { rtOpen() }
+            rtFail("Open at Login waits for approval: System Settings > General > Login Items & Extensions, turn \(rtName) on.")
+        }
         guard now == on else { rtFail("Open at Login is still \(now ? "on" : "off").") }
         print("openAtLogin: \(on ? "yes" : "no")"); exit(0)
     case "start":
         guard tail.isEmpty else { rtFail(usage) }
         if !rtRunning() && !(rtLogin.status == .enabled && rtKickstart()) { rtOpen() }
-        guard rtWait(10, rtRunning) else { rtFail("\(rtName) did not start.") }
+        guard rtWait(10, rtRunning) else { rtFail("\(rtName) did not start." + (rtLogin.status == .enabled ? " Its login job may be stuck: \(retyperCliName) login off, then login on." : "")) }
         print("running: yes"); exit(0)
     case "stop":
         guard tail.isEmpty else { rtFail(usage) }
