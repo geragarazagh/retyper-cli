@@ -8,10 +8,9 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
+if CommandLine.arguments.dropFirst() == ["--has-access"] { exit(AXIsProcessTrusted() ? 0 : 1) }   // access.swift; before the commands, which refuse it
 _ = MainActor.assumeIsolated { runRetyperCLI(CommandLine.arguments) }
 MainActor.assumeIsolated { joinLoginJob() }
-
-if CommandLine.arguments.dropFirst() == ["--has-access"] { exit(AXIsProcessTrusted() ? 0 : 1) }   // access.swift
 
 private var tapPort: CFMachPort?
 private weak var tapCore: Core?
