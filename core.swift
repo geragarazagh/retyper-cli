@@ -67,6 +67,7 @@ let undoBySwitchMargin: Float = 4.5
     var pending: Action?
     var again: Action?              // the Retype key took the span back as typed: pressed again, the cycle goes on
     var settled = false             // after an undo the next switch only switches
+    var blind = false               // this word can't be followed key by key: nothing is done to it until its end
     var comboAt: CFTimeInterval?    // a key with ⌘ ⌃ or ⌥ came last: maybe the language key
     var comboCode = 0, comboCmd = false     // that key, and whether ⌘ was with it
     enum Clicked { case menu, text }
@@ -173,6 +174,7 @@ let undoBySwitchMargin: Float = 4.5
     // MARK: state
 
     func reset(_ why: String) {
+        blind = false
         if !items.isEmpty || pending != nil { trace("reset: \(why)") }
         items = []; runStart = 0; pending = nil; again = nil; settled = false; comboAt = nil; clicked = nil; deferred = nil; selPending = nil
     }
@@ -372,7 +374,12 @@ let undoBySwitchMargin: Float = 4.5
             return boundary(code, event, proxy)
         case 0..<51:
             learn(); pending = nil; settled = false
-            items.append(Item(key: key, layout: cur, boundary: nil)); trim()
+            // Held down, a letter shows once in most apps (press-and-hold offers its accents) while the repeats keep coming;
+            // a dead key shows with the next one. Backspaces counted by keys would eat the text before the word.
+            if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 || detector?.layouts[cur].isDead(key) == true {
+                reset("held or dead key"); blind = true
+            }
+            if !blind { items.append(Item(key: key, layout: cur, boundary: nil)); trim() }
             // Pressed before our layout switch reached the system: give it the character of the layout now selected.
             if now < rewriteUntil, let d = detector {
                 let want = d.layouts[cur].read(key)
@@ -394,6 +401,7 @@ let undoBySwitchMargin: Float = 4.5
     private func boundary(_ code: Int, _ event: CGEvent, _ proxy: CGEventTapProxy) -> Bool {
         let ch: Character = code == kVK_Space ? " " : (code == kVK_Tab ? "\t" : "\n")
         learn(); pending = nil
+        if blind { reset("the end of a word not followed"); return false }
         // Return and Tab end a run: a back fix never reaches over them, since retyping one would press it again
         // (send the line, move to the next field).
         defer { if ch != " " { runStart = items.count } }

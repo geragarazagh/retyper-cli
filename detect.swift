@@ -19,6 +19,7 @@ public enum Script { case latin, cyrillic, other }
 public final class Layout {
   public let id: String; public let lang: String?; public let script: Script
   private var table: [Int: String] = [:]
+  private var deadKeys: Set<Int> = []
   init?(id: String) {
     self.id = id
     let all = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
@@ -38,9 +39,17 @@ public final class Layout {
       data.withUnsafeBytes { raw in
         let p = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress!
         _ = UCKeyTranslate(p, UInt16(code), UInt16(kUCKeyActionDown), mods, kbd,
-                           OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &len, &chars) }
-      table[code * 4 + m] = String(utf16CodeUnits: chars, count: len) } }
+                           OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, 4, &len, &chars) }
+      table[code * 4 + m] = String(utf16CodeUnits: chars, count: len)
+      // Asked again with dead keys on: one gives no character and a state to go on from.
+      dead = 0; len = 0
+      data.withUnsafeBytes { raw in
+        let p = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress!
+        _ = UCKeyTranslate(p, UInt16(code), UInt16(kUCKeyActionDown), mods, kbd, 0, &dead, 4, &len, &chars) }
+      if len == 0, dead != 0 { deadKeys.insert(code * 4 + m) } } }
   }
+  /// A key that waits for the next one («'» then «e» is «é» in U.S. International): two keys, one character on screen.
+  public func isDead(_ k: Key) -> Bool { deadKeys.contains(Layout.index(k)) }
   static func index(_ k: Key) -> Int { Int(k.code) * 4 + (k.shift ? 1 : 0) + (k.caps ? 2 : 0) }
   public func read(_ keys: [Key]) -> String { keys.map { table[Layout.index($0)] ?? "" }.joined() }
   public func read(_ k: Key) -> String { table[Layout.index(k)] ?? "" }

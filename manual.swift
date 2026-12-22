@@ -68,7 +68,7 @@ struct ManualKey: Equatable {
         var dead: UInt32 = 0, count = 0
         var chars = [UniChar](repeating: 0, count: 4)
         UCKeyTranslate(layout, UInt16(key), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
-                       OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &count, &chars)
+                       OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, 4, &count, &chars)
         return String(utf16CodeUnits: chars, count: count).uppercased()
     }
 }
