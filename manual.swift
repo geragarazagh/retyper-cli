@@ -246,12 +246,12 @@ extension Core {
             let word = Array(items[ws..<end])
             let from = word[0].layout
             if word.allSatisfy({ $0.layout == from }) {
-                let a = Action(start: ws, count: word.count, orig: word, origLayout: from, auto: false, typed: d.layouts[from].read(d.bare(word.map { $0.key })))
                 let n = resets
                 fence { proxy in
-                    // Typed on meanwhile, the keys after the word go with it; the word itself must still stand as typed.
-                    guard self.resets == n, ws + word.count <= self.items.count, self.pending == nil,
-                          self.items[ws..<(ws + word.count)].allSatisfy({ $0.layout == from && $0.boundary == nil }) else { trace("retype key: typed on"); return }
+                    // Typed on meanwhile, the word has grown; what stood there must still stand as typed.
+                    let now = Array(self.items.dropFirst(ws).prefix { $0.boundary == nil })
+                    guard self.resets == n, self.pending == nil, now.count >= word.count, now.allSatisfy({ $0.layout == from }) else { trace("retype key: typed on"); return }
+                    let a = Action(start: ws, count: now.count, orig: now, origLayout: from, auto: false, typed: d.layouts[from].read(d.bare(now.map { $0.key })))
                     if self.step(a, proxy) { trace("retype key: word") } else { DispatchQueue.main.async { self.retypeSelection() } }
                 }
                 return
