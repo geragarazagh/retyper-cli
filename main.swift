@@ -45,7 +45,12 @@ private weak var tapCore: Core?
 
 @MainActor final class App: NSObject, NSApplicationDelegate {
     var core: Core!
-    var tapOn = false
+    var tapOn = false {
+        didSet {   // for `retyper-cli status`
+            if tapOn { UserDefaults.standard.set(Int(ProcessInfo.processInfo.processIdentifier), forKey: watchingKey) }
+            else { UserDefaults.standard.removeObject(forKey: watchingKey) }
+        }
+    }
 
     // It has no window: in front, it would only take the keys away from the app being typed in.
     func applicationDidBecomeActive(_ n: Notification) { NSApp.hide(nil) }

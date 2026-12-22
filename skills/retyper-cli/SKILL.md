@@ -22,14 +22,14 @@ If it is missing, install with `brew install geragarazagh/tap/retyper-cli`. If t
 ```sh
 retyper-cli start          # runs in the background, nothing on screen
 retyper-cli login on       # Open at Login; shows as «Retyper» in System Settings > General > Login Items
-retyper-cli status --json  # version, running, layouts, exceptions, retypeKey, openAtLogin
+retyper-cli status --json  # version, running, watching, layouts, exceptions, retypeKey, openAtLogin
 ```
 
-Retyper needs Accessibility: at its first start macOS asks; the user turns Retyper on in System Settings > Privacy & Security > Accessibility (on macOS 27 «Device Control and Data Access»). Until then it waits and starts working the moment the grant is given. `terminalAccessibility` in `status` is the calling terminal's grant, not Retyper's.
+Retyper needs Accessibility: at its first start macOS asks; the user turns Retyper on in System Settings > Privacy & Security > Accessibility (on macOS 27 «Device Control and Data Access»). Until then it waits and starts working the moment the grant is given. `watching` in `status` says whether the running copy hears the keys, so whether it works. `terminalAccessibility` is the calling terminal's grant, not Retyper's.
 
 ## Commands
 
-- `retyper-cli fix [--from en|ru|uk] [--to en|ru|uk] [TEXT... | -]`: convert text with Retyper's detector (auto word by word, or forced with both `--from` and `--to`); `-` or no text reads stdin (UTF-8 only); an unknown `--flag` and `--to` without `--from` are refused, `--` ends the flags.
+- `retyper-cli fix [--from en|ru|uk] [--to en|ru|uk] [TEXT... | -]`: convert text with Retyper's detector (auto word by word, or forced with both `--from` and `--to`); `-` or no text reads stdin (UTF-8 only); an unknown `--flag` and `--to` without `--from` are refused, `--` ends the flags. Only the keyboard layouts switched on in System Settings are used; with none for Russian or Ukrainian nothing can be fixed, and it says so.
 - `retyper-cli exceptions list [--json] | add WORD... | remove WORD...`: words never fixed automatically (`~/Library/Application Support/Retyper/Exceptions.txt`, one lowercased word per line; the running app reloads it by itself). An undo by ⌘Z adds the word too; switching the layout back undoes a fix (and adds the word) only where the fix was a close call.
 - `retyper-cli retype-key [KEY]`: show or set the Retype key. `option-twice` (default; `default` sets it back), `shift-twice`, `command-twice`, `control-twice`, `off`, or a shortcut with ⌘, ⌥ or ⌃ (`ctrl+opt+r`, `⌃⌥R`, `cmd+shift+space`; a function key may stand alone: `f5`). The running app takes it at once. The language key (⌥Space or the system's own) also retypes the last word.
 - `retyper-cli login on|off`: Open at Login. Run `login on` again after `brew upgrade --greedy`, which moves the app. If macOS asks for approval, the user turns Retyper on in System Settings > General > Login Items & Extensions.

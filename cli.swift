@@ -33,6 +33,7 @@ private var rtID: String { rtAppBundle.bundleIdentifier ?? "com.geragaraza.sourc
 private var rtName: String { rtAppBundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Retyper" }
 
 // Distributed notifications between retyper-cli and the running app (main.swift, updates.swift answer them).
+let watchingKey = "watching"   // the process that hears the keys now; read by `status`
 let rtSettingsChanged = Notification.Name("com.geragaraza.sourcekey.cli.settings")
 let rtUpdateRequest = Notification.Name("com.geragaraza.sourcekey.cli.update")
 let rtUpdateReply = Notification.Name("com.geragaraza.sourcekey.cli.update.reply")
@@ -303,6 +304,10 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     var opt = Options(); opt.autoCyrillicPair = true
     let detector = Detector(layoutIDs: Core.enabledLayoutIDs(), dataDir: dataDir, options: opt, shared: models)
     guard !detector.layouts.isEmpty else { rtFail("No keyboard layouts found.") }
+    // The app corrects between the layouts switched on, and so does this: with only one kind of letters nothing can change.
+    if Set(detector.layouts.map(\.script)).count < 2 {
+        FileHandle.standardError.write(Data("Only layouts switched on in System Settings are used, here: \(detector.layouts.map(\.lang).joined(separator: ", ")).\n".utf8))
+    }
 
     // Direct conversion when --from and --to are both specified.
     if let fl = fromLang, let tl = toLang {
@@ -452,12 +457,16 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     // (its responsible process), and the running app has no control channel to ask. Said so in the name and the text, so an
     // agent never reads "yes" as "the app can type" (2026-11-24: the key was called accessibility).
     let access = AXIsProcessTrusted()
+    // The running copy writes its process number once its tap is on (main.swift, tapOn): that, and only that, says it works.
+    let tap = CFPreferencesCopyAppValue(watchingKey as CFString, rtID as CFString) as? Int
+    let watching = tap != nil && NSRunningApplication.runningApplications(withBundleIdentifier: rtID).contains { Int($0.processIdentifier) == tap }
     let layouts = Core.enabledLayoutIDs()
     let exc = Exceptions().list
     if json {
         rtJSON([
             "version": version,
             "running": running,
+            "watching": watching,
             "terminalAccessibility": access,
             "layouts": layouts,
             "exceptionsCount": exc.count,
@@ -468,6 +477,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     }
     print("version: \(version)")
     print("running: \(running ? "yes" : "no")")
+    print("watching: \(watching ? "yes" : "no")\(running && !watching ? " (Retyper does not hear the keys: it needs its own Accessibility grant)" : "")")
     print("terminalAccessibility: \(access ? "yes" : "no") (this terminal's grant, not Retyper's; Retyper's is in System Settings > Privacy & Security > Accessibility, on macOS 27 «Device Control and Data Access»)")
     print("layouts: \(layouts.joined(separator: ", "))")
     print("exceptions: \(exc.count) (\(Exceptions.file.path))")
