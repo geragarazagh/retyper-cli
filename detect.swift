@@ -335,6 +335,13 @@ public final class Detector {
     return Array(a)
   }
 
+  /// The same by the layout it was typed in, where «yt.» is «yt» and a full stop. Only for asking whether a word is to be left
+  /// alone: what is remembered goes by bare(), or «j,» for «об» would be remembered as «j».
+  public func trimmed(_ keys: [Key], in l: Int) -> String {
+    func mark(_ k: Key) -> Bool { !layouts[l].read(k).contains(where: { $0.isLetter }) }
+    return layouts[l].read(Array(keys.drop(while: mark).reversed().drop(while: mark).reversed()))
+  }
+
   func coreLen(_ s: String) -> Int { s.filter { $0.isLetter }.count }
 
   /// Auto: at the end of a word typed in layout `t`.

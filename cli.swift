@@ -357,7 +357,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
             continue
         }
         let bare = detector.bare(ks), plain = detector.layouts[t].read(bare)
-        if exc.has(plain) { ctx.prevScreen = word; ctx.prevRun = []; wordIdxHistory = []; continue }   // «yt!» for «yt»
+        if exc.has(plain) || exc.has(detector.trimmed(ks, in: t)) { ctx.prevScreen = word; ctx.prevRun = []; wordIdxHistory = []; continue }   // «yt!» for «yt»
         if lastLayout != nil && lastLayout != t { ctx.prevRun = []; wordIdxHistory = [] }
         lastLayout = t
 

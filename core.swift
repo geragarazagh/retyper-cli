@@ -525,7 +525,7 @@ let undoBySwitchMargin: Float = 4.5
         let keys = word.map { $0.key }
         let typed = d.layouts[cur].read(keys)
         let bare = d.bare(keys), word1 = d.layouts[cur].read(bare)   // without its marks: what exceptions and lessons are about
-        if exceptions.contains(typed) || exceptions.has(word1) { trace("exception «\(typed)»"); return plain() }
+        if exceptions.contains(typed) || exceptions.has(word1) || exceptions.has(d.trimmed(keys, in: cur)) { trace("exception «\(typed)»"); return plain() }
         // Words before it in this run, oldest first, and the word on screen just before it.
         var prevRun: [[Key]] = []; var prevScreen: String?
         var e = ws
@@ -536,7 +536,7 @@ let undoBySwitchMargin: Float = 4.5
         while i > runStart {
             let s = max(runStart, wordStart(before: i))
             // A word to be left alone is left alone by a back fix too, and nothing before it is reached over it.
-            if exceptions.has(d.layouts[cur].read(d.bare(items[s..<i].map { $0.key }))) { break }
+            if exceptions.has(d.trimmed(items[s..<i].map { $0.key }, in: cur)) { break }
             if items[s..<i].allSatisfy({ $0.layout == cur && $0.boundary == nil }) { prevRun.insert(items[s..<i].map { $0.key }, at: 0); starts.insert(s, at: 0) } else { break }
             i = s
             while i > runStart, items[i - 1].boundary != nil { i -= 1 }
