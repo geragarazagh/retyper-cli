@@ -56,6 +56,18 @@ enum TTY {
         return tcgetattr(fd, &t) == 0 ? t.c_lflag : nil
     }
 
+    /// A shell started with no script and no command (`bash`, `-zsh`, `zsh -il`), by its arguments; false when they can't be read.
+    static func interactive(_ pid: pid_t) -> Bool {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid], size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return false }
+        var buf = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return false }
+        let argc = Int(buf.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
+        // The program's path, zeros, then the arguments, each ended by a zero.
+        let parts = buf[4..<size].drop { $0 != 0 }.drop { $0 == 0 }.split(separator: 0, maxSplits: argc, omittingEmptySubsequences: false).prefix(argc)
+        return parts.dropFirst().allSatisfy { a in a.first == UInt8(ascii: "-") && (a.dropFirst().first == UInt8(ascii: "-") || !a.contains(UInt8(ascii: "c"))) }
+    }
+
     /// The ttys whose processes descend from `app`, each with what its line waits for. Empty: not a terminal.
     static func lines(of app: pid_t, _ ps: [Proc]? = nil) -> [(dev: dev_t, fg: String, line: Line)] {
         let ps = ps ?? procs()
@@ -77,12 +89,10 @@ enum TTY {
             guard let f = lflag(dev) else { return (dev, fg, .busy) }
             let echo = f & tcflag_t(ECHO) != 0, canon = f & tcflag_t(ICANON) != 0
             if !echo && canon { return (dev, fg, .password) }
-            // A shell at its prompt is alone in front, started by no other shell on this line. A script is not: it keeps the
+            // A shell at its prompt is alone in front and was given nothing to run. A script is not: it keeps the
             // ssh or sudo it runs in its own group, or reads a secret itself (`read -s -n1`), with the same flags.
             let group = ps.filter { $0.pgid == p.tpgid && $0.tdev == dev && !$0.comm.hasPrefix("gitstatusd") }   // a prompt's helper (powerlevel10k)
-            let parent = byPid[p.tpgid].flatMap { byPid[$0.ppid] }
-            let script = parent.map { $0.tdev == dev && TTY.shells.contains($0.comm) } ?? false
-            if !echo && !canon && !script && group.allSatisfy({ TTY.shells.contains($0.comm) }) && TTY.shells.contains(fg) { return (dev, fg, .prompt) }
+            if !echo && !canon && interactive(p.tpgid) && group.allSatisfy({ TTY.shells.contains($0.comm) }) && TTY.shells.contains(fg) { return (dev, fg, .prompt) }
             return (dev, fg, .busy)
         }
     }
