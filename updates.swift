@@ -9,8 +9,8 @@
 // - The user driver is Sparkle's interface, implemented here as no interface: every question is answered «install»,
 //   every notice is dropped, except that a check asked by `retyper-cli update` sends its steps back to the command.
 // - The feed and the disk image are signed with an EdDSA key (SUPublicEDKey) and refused when a signature does not
-//   fit. That key is the one secret the updates rest on: Sparkle compares the Developer ID only when the key changed
-//   (SUUpdateValidator, 2.10.1).
+//   fit. The Developer ID is compared only when a new version carries another key (SUUpdateValidator, 2.10.1), so a stolen
+//   key is enough for a false update: it is guarded as such.
 // - Nothing is left behind: URLSessionConfiguration.default is swapped for the ephemeral one before Sparkle starts
 //   (Sparkle's default keeps ~/Library/Caches/<id> and HTTPStorages/<id>), and its emptied working folders go at the
 //   next launch (the windowed Retyper's updates.swift, where this was measured).
