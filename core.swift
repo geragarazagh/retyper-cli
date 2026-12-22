@@ -301,6 +301,8 @@ let undoBySwitchMargin: Float = 4.5
             }
             return pass
         case .keyDown:
+            // The Globe key of recent keyboards also sends a key of its own (179) beside its change of flags: no typing.
+            if event.getIntegerValueField(.keyboardEventKeycode) == 179 { return pass }
             if recordKey(event) { return nil }
             if manualKeyDown(event, proxy) { return nil }
             clearTaps(); again = nil   // any other key ends the Retype key's cycle
@@ -323,7 +325,9 @@ let undoBySwitchMargin: Float = 4.5
         if frontPid == getpid() { reset("own window"); return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let f = event.flags
-        let cmd = f.contains(.maskCommand), ctrl = f.contains(.maskControl), opt = f.contains(.maskAlternate)
+        // Globe with a letter (Globe+E, Globe+F) is a shortcut as much as ⌘ with one; arrows and F keys carry its flag too.
+        let globe = f.contains(.maskSecondaryFn) && code < 51
+        let cmd = f.contains(.maskCommand), ctrl = f.contains(.maskControl) || globe, opt = f.contains(.maskAlternate)
         let now = CACurrentMediaTime()
         // The layout may have changed a moment ago and the notification not arrived yet.
         let id = Core.currentID()
@@ -365,6 +369,8 @@ let undoBySwitchMargin: Float = 4.5
 
         switch code {
         case kVK_Delete:
+            // The caret is not back behind the last word: Tab moved to another field, or an editor indented the new line.
+            if let b = items.last?.boundary, b != " " { reset("a line's end deleted"); return false }
             if !items.isEmpty { items.removeLast() }
             if items.count < runStart { runStart = items.count }
             pending = nil; settled = false
