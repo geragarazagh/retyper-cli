@@ -721,7 +721,7 @@ struct Exceptions {
         stamp = attr?[.modificationDate] as? Date
         let text = (try? String(contentsOf: Exceptions.file, encoding: .utf8)) ?? ""
         words = []; learned = [:]
-        for line in text.split(separator: "\n").map({ Exceptions.norm(String($0)) }) where !line.isEmpty {
+        for line in text.split(whereSeparator: \.isNewline).map({ Exceptions.norm(String($0)) }) where !line.isEmpty {
             if let l = Learned(line: line) { learned[l.typed] = l.written } else { words.insert(line) }
         }
     }
@@ -752,7 +752,7 @@ struct Exceptions {
     }
 
     var list: [String] {
-        ((try? String(contentsOf: Exceptions.file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+        ((try? String(contentsOf: Exceptions.file, encoding: .utf8)) ?? "").split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
     }
 
     /// The file exists but can't be read as UTF-8 text (another encoding, no permission): `list` reads it as empty.
@@ -760,19 +760,22 @@ struct Exceptions {
         FileManager.default.fileExists(atPath: file.path) && (try? String(contentsOf: file, encoding: .utf8)) == nil
     }
 
-    mutating func save(_ list: [String]) {
+    /// False when the file does not say what it was given: a full disk, a locked file, a folder of another user.
+    @discardableResult mutating func save(_ list: [String]) -> Bool {
         // add's rule for every caller (the window, retyper-cli): a list built from an unreadable file lacks its words,
         // and saving it would replace them (or, empty, delete the file).
-        if Exceptions.unreadable { return }
+        if Exceptions.unreadable { return false }
         var seen = Set<String>()
         let clean = list.map(Exceptions.norm).filter { !$0.isEmpty && seen.insert($0).inserted }
-        let fm = FileManager.default
+        // Written through a link (the list kept in a synced folder), not over it.
+        let fm = FileManager.default, file = Exceptions.file.resolvingSymlinksInPath()
         // The folder goes too when the list is empty, but only if nothing else is in it (rmdir refuses otherwise).
-        if clean.isEmpty { try? fm.removeItem(at: Exceptions.file); rmdir(Exceptions.file.deletingLastPathComponent().path) }
+        if clean.isEmpty { try? fm.removeItem(at: file); rmdir(Exceptions.file.deletingLastPathComponent().path) }
         else {
             try? fm.createDirectory(at: Exceptions.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? (clean.joined(separator: "\n") + "\n").write(to: Exceptions.file, atomically: true, encoding: .utf8)
+            try? (clean.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
         }
         reload()
+        return self.list.map(Exceptions.norm) == clean
     }
 }

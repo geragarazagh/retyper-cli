@@ -412,7 +412,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
             guard !w.isEmpty else { continue }
             if !cur.map(Exceptions.norm).contains(w) { cur.append(w); added.append(w) }
         }
-        exc.save(cur)
+        guard exc.save(cur) else { rtFail("\(Exceptions.file.path) could not be written; nothing was added.") }
         print(added.isEmpty ? "Already in exceptions." : "Added: \(added.joined(separator: ", "))")
         exit(0)
     case "remove":
@@ -426,7 +426,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
             guard let l = Learned(line: w) else { return true }
             return !drop.contains(l.typed) && !drop.contains(l.written) && !tail.contains { Learned(line: $0) == l }
         }
-        exc.save(after)
+        guard exc.save(after) else { rtFail("\(Exceptions.file.path) could not be written; nothing was removed.") }
         let n = before.count - after.count
         print(n == 0 ? "None removed." : "Removed \(n) \(n == 1 ? "word" : "words").")
         exit(0)
