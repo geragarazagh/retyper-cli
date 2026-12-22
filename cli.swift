@@ -154,7 +154,7 @@ private var rtLogin: SMAppService { SMAppService.agent(plistName: "\(rtID).login
 // values are ManualKey.current's (manual.swift).
 private func rtKeyRead() -> ManualKey {
     guard let k = CFPreferencesCopyAppValue("retypeKey" as CFString, rtID as CFString) as? Int else { return .standard }
-    return ManualKey(key: k, mods: CFPreferencesCopyAppValue("retypeMods" as CFString, rtID as CFString) as? Int ?? 0)
+    return ManualKey.valid(k, CFPreferencesCopyAppValue("retypeMods" as CFString, rtID as CFString) as? Int ?? 0) ?? .standard
 }
 
 private func rtKeyWrite(_ k: ManualKey) {
