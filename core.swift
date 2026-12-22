@@ -136,6 +136,25 @@ let undoBySwitchMargin: Float = 4.5
         return (el, text)
     }
 
+    /// A field of the front app that has completed what was typed: the end is selected right after it. The first Backspace takes
+    /// only that («y» → «youtube.com» and the language key gave «yн»). True only when the text before the selection is `old`.
+    static func completed(after old: String) -> Bool {
+        let sys = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sys, 0.05)
+        var f: CFTypeRef?, r: CFTypeRef?, v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute as CFString, &f) == .success, let fv = f,
+              CFGetTypeID(fv) == AXUIElementGetTypeID() else { return false }
+        let el = fv as! AXUIElement, n = old.utf16.count
+        AXUIElementSetMessagingTimeout(el, 0.05)
+        var range = CFRange()
+        guard AXUIElementCopyAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, &r) == .success, let rv = r,
+              CFGetTypeID(rv) == AXValueGetTypeID(), AXValueGetValue(rv as! AXValue, .cfRange, &range), range.length > 0, n > 0, range.location >= n else { return false }
+        var before = CFRange(location: range.location - n, length: n)
+        guard let b = AXValueCreate(.cfRange, &before),
+              AXUIElementCopyParameterizedAttributeValue(el, kAXStringForRangeParameterizedAttribute as CFString, b, &v) == .success, let text = v as? String else { return false }
+        return text.lowercased() == old.lowercased()
+    }
+
     private static let selectedKeyboardFilter: CFDictionary = [
         kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String,
         kTISPropertyInputSourceIsSelected as String: true
@@ -317,6 +336,7 @@ let undoBySwitchMargin: Float = 4.5
                 return
             }
         }
+        if same < old.count, Core.completed(after: String(old)) { press(51, via: proxy) }
         for _ in same..<old.count { press(51, via: proxy) }
         type(String(now[same...]), in: layout, proxy)
         items.replaceSubrange(start..., with: new)

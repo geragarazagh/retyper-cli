@@ -195,7 +195,7 @@ extension Core {
         #if TRACE
         if ProcessInfo.processInfo.environment["SK_CLIPBOARD"] != nil { sel = .unknown }   // test the ⌘C way anywhere
         #endif
-        if case let .text(text, el) = sel, !text.isEmpty {
+        if case let .text(text, el) = sel, !text.isEmpty, items.isEmpty || !Core.completed(after: screen(items[wordStart(before: items.count)...])) {
             startSelection(text, element: el)
             return
         }
