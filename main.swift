@@ -47,6 +47,9 @@ private weak var tapCore: Core?
     var core: Core!
     var tapOn = false
 
+    // It has no window: in front, it would only take the keys away from the app being typed in.
+    func applicationDidBecomeActive(_ n: Notification) { NSApp.hide(nil) }
+
     func applicationDidFinishLaunching(_ n: Notification) {
         let data = Bundle.main.resourceURL!.appendingPathComponent("data")
         core = Core(dataDir: data)
