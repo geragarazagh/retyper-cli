@@ -318,9 +318,8 @@ public final class Detector {
     // (and when the two have the same letters and differ only in punctuation, the one used last
     // wins outright: the language decides the punctuation, not the reverse)
     if let lc = lastCyr, b.0 != lc, let o = cands.first(where: { $0.0 == lc }) {
-      // The same word on screen: judged by the better of the two. Other marks («б» in one is «,» in the other): by its own.
-      if rs[o.0].text == rs[b.0].text { return (o.0, b.1, b.0) }
-      if b.1 - o.1 < opt.cyrTie || rs[o.0].text.filter({ $0.isLetter }) == rs[b.0].text.filter({ $0.isLetter }) { return (o.0, o.1, o.0) }
+      if rs[o.0].text.filter({ $0.isLetter }) == rs[b.0].text.filter({ $0.isLetter }) { return rs[o.0].clean ? (o.0, b.1, b.0) : (o.0, o.1, o.0) }
+      if b.1 - o.1 < opt.cyrTie { return (o.0, o.1, o.0) }
     }
     return (b.0, b.1, b.0)
   }
@@ -362,7 +361,7 @@ public final class Detector {
     var prior = same ? opt.priorRun : opt.priorStart
     if cyrillicPair && same && !Detector.showsCyrillic(ctx.prevScreen) { prior = opt.priorStart }
     var odds = d + prior
-    var back = 0
+    var back = 0, target = to
     if opt.backFix && d > 0 {
       // The layout cannot change between words without a switch, so if this word is a mistake the
       // mistake may have begun a word or three earlier: words held as unsure, or ones that read the
@@ -377,13 +376,16 @@ public final class Detector {
         guard pd > -0.5, prs[a].clean, coreLen(prs[t].text) > 0, prs[a].isWord || prs[a].shape >= opt.plausFloor else { break }
         sum += pd
         let joint = sum + opt.priorStart
-        if joint > odds { odds = joint; back = k }
+        if joint > odds {
+          odds = joint; back = k
+          if prs[to].text != prs[a].text { target = a }   // the earlier word tells the two Cyrillic layouts apart
+        }
       }
     }
     // a word shorter than minLetters (one letter: в, и, я = d, b, z) is fixed only when the word
     // before it is already in the other script ("привет d" -> "привет в") or confirms it (back)
     let ctxAlt = scriptOf(ctx.prevScreen) == layouts[a].script
-    if odds > need && (n >= opt.minLetters || back > 0 || (opt.shortByContext && ctxAlt)) { return .wrong(target: to, back: back) }
+    if odds > need && (n >= opt.minLetters || back > 0 || (opt.shortByContext && ctxAlt)) { return .wrong(target: target, back: back) }
     if d < -opt.gateSpace { return .right }
     return .unsure
   }
