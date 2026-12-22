@@ -559,10 +559,7 @@ let undoBySwitchMargin: Float = 4.5
         let fixed = orig.map { var x = $0; if x.boundary == nil { x.layout = target }; return x }
         select(target)
         replace(from: start, with: fixed, typeIn: target, proxy)
-        // The boundary key itself, after the fix: Return may send a message, Tab may leave the field.
-        let copy = event.copy()
-        copy?.setIntegerValueField(.eventSourceUserData, value: ownMarker)
-        copy?.tapPostEvent(proxy)
+        post(event.copy(), proxy)   // the boundary key itself, after the fix: Return may send a message, Tab may leave the field
         items.append(Item(key: Key(UInt16(code), false), layout: target, boundary: ch))
         // Undo by switching back or ⌘Z is only offered after a Space: after Return or Tab the caret may be elsewhere.
         if ch == " " {
@@ -582,9 +579,7 @@ let undoBySwitchMargin: Float = 4.5
         select(target)
         replace(from: ws, with: keys.map { Item(key: $0, layout: target, boundary: nil) }, typeIn: target, proxy)
         capsOffUntil = CACurrentMediaTime() + 1; rewriteUntil = capsOffUntil
-        let copy = event.copy()
-        copy?.setIntegerValueField(.eventSourceUserData, value: ownMarker)
-        copy?.tapPostEvent(proxy)
+        post(event.copy(), proxy)
         items.append(Item(key: Key(UInt16(event.getIntegerValueField(.keyboardEventKeycode)), false), layout: target, boundary: ch))
         if ch == " " { pending = Action(start: ws, count: orig.count, orig: orig, origLayout: from, auto: true, typed: typed, caps: true) }
         runStart = items.count
