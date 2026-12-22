@@ -261,13 +261,9 @@ private func rtKeySpec(_ k: ManualKey) -> String {
     exit(0)
 }
 
-private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
-    var out: [Key] = []
-    for c in word {
-        guard let k = layout.key(for: c) else { return nil }
-        out.append(k)
-    }
-    return out
+private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]? {
+    let keys = d.keys(of: word[...], in: layout)
+    return keys.contains(nil) ? nil : keys.compactMap { $0 }
 }
 
 @MainActor private func runFix(_ args: [String], usage: String) -> Never {
@@ -343,7 +339,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
         // Pick the layout that can type this word (preferring --from if given, else matching script).
         var typedIdx: Int? = nil
         var keys: [Key]? = nil
-        if let fl = fromLang, let i = detector.layouts.firstIndex(where: { $0.lang == fl }), let ks = layoutKeys(word, in: detector.layouts[i]) {
+        if let fl = fromLang, let i = detector.layouts.firstIndex(where: { $0.lang == fl }), let ks = layoutKeys(word, in: i, of: detector) {
             typedIdx = i; keys = ks
         } else {
             let hasCyr = word.unicodeScalars.contains { (0x0400...0x04FF).contains($0.value) }
@@ -353,7 +349,7 @@ private func layoutKeys(_ word: String, in layout: Layout) -> [Key]? {
                 return ma < mb
             }
             for i in ordered {
-                if let ks = layoutKeys(word, in: detector.layouts[i]) { typedIdx = i; keys = ks; break }
+                if let ks = layoutKeys(word, in: i, of: detector) { typedIdx = i; keys = ks; break }
             }
         }
         guard let t = typedIdx, let ks = keys else {
