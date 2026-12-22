@@ -323,7 +323,7 @@ let undoBySwitchMargin: Float = 4.5
 
     /// Replaces what is on screen from item `start` to the end with `new`: Backspaces for what differs, then the rest
     /// typed. A common beginning is kept (numbers riding along in a back fix stay where they are).
-    func replace(from start: Int, with new: [Item], typeIn layout: Int?, _ proxy: CGEventTapProxy?) {
+    func replace(from start: Int, with new: [Item], typeIn layout: Int?, auto: Bool = false, _ proxy: CGEventTapProxy?) {
         let old = Array(screen(items[start...])), now = Array(screen(new))
         var same = 0
         while same < old.count, same < now.count, old[same] == now[same] { same += 1 }
@@ -336,7 +336,7 @@ let undoBySwitchMargin: Float = 4.5
                 return
             }
         }
-        if same < old.count, Core.completed(after: String(old)) { press(51, via: proxy) }
+        if !auto, same < old.count, Core.completed(after: String(old)) { press(51, via: proxy) }
         for _ in same..<old.count { press(51, via: proxy) }
         type(String(now[same...]), in: layout, proxy)
         items.replaceSubrange(start..., with: new)
@@ -559,7 +559,7 @@ let undoBySwitchMargin: Float = 4.5
         let orig = Array(items[start...])
         let fixed = orig.map { var x = $0; if x.boundary == nil { x.layout = target }; return x }
         select(target)
-        replace(from: start, with: fixed, typeIn: target, proxy)
+        replace(from: start, with: fixed, typeIn: target, auto: true, proxy)
         post(event.copy(), proxy)   // the boundary key itself, after the fix: Return may send a message, Tab may leave the field
         items.append(Item(key: Key(UInt16(code), false), layout: target, boundary: ch))
         // Undo by switching back or ⌘Z is only offered after a Space: after Return or Tab the caret may be elsewhere.
