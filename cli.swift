@@ -33,7 +33,7 @@ private var rtID: String { rtAppBundle.bundleIdentifier ?? "com.geragaraza.sourc
 private var rtName: String { rtAppBundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Retyper" }
 
 // Distributed notifications between retyper-cli and the running app (main.swift, updates.swift answer them).
-let watchingKey = "watching"   // the process that hears the keys now; read by `status`
+let watchingKey = "watching"   // nosemgrep (the name of a settings key, not a secret): the process that hears the keys now; read by `status`
 let rtSettingsChanged = Notification.Name("com.geragaraza.sourcekey.cli.settings")
 let rtUpdateRequest = Notification.Name("com.geragaraza.sourcekey.cli.update")
 let rtUpdateReply = Notification.Name("com.geragaraza.sourcekey.cli.update.reply")

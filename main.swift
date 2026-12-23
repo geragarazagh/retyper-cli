@@ -47,7 +47,7 @@ private weak var tapCore: Core?
     var core: Core!
     var tapOn = false {
         didSet {   // for `retyper-cli status`
-            if tapOn { UserDefaults.standard.set(Int(ProcessInfo.processInfo.processIdentifier), forKey: watchingKey) }
+            if tapOn { UserDefaults.standard.set(Int(ProcessInfo.processInfo.processIdentifier), forKey: watchingKey) }   // nosemgrep (a process number for `status`, not a secret)
             else { UserDefaults.standard.removeObject(forKey: watchingKey) }
         }
     }
