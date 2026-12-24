@@ -205,7 +205,7 @@ private func rtKeySpec(_ k: ManualKey) -> String {
     guard args.count <= 1 else { rtFail(usage) }
     if let v = args.first {
         guard let k = rtKeyParse(v) else {
-            rtFail("Not a Retype key: \(v). Use option-twice, shift-twice, command-twice, control-twice, off, default, a shortcut with two modifiers such as ctrl+opt+r, or a function key.")
+            rtFail("Not a Retype key: \(v). Use option-twice, shift-twice, command-twice, control-twice, off, default, a shortcut with two modifiers such as ctrl+opt+r (but none that apps use themselves, ⇧⌘C…), or a function key.")
         }
         rtKeyWrite(k)
     }
@@ -374,7 +374,8 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
 
         // «пРИВЕТ»: Caps Lock left on, as the app sees it (caps.swift). In a text it shows as the case of each letter turned over.
         let turned = ks.map { k in Key(k.code, detector.layouts[t].read(k).contains(where: \.isLetter) ? !k.shift : k.shift, true) }
-        if let slip = detector.capsSlip(turned, typed: t, ctx) {
+        // Only into Cyrillic: whether Caps Lock was on a finished text does not say, and «iOS» or «eBAY» is meant.
+        if let slip = detector.capsSlip(turned, typed: t, ctx), detector.layouts[slip.target].script == .cyrillic {
             tokens[idx].text = detector.layouts[slip.target].read(slip.keys)
             ctx.prevScreen = tokens[idx].text; ctx.prevRun = []; wordIdxHistory = []; lastLayout = slip.target
             if detector.layouts[slip.target].script == .cyrillic { ctx.lastCyrillic = slip.target }

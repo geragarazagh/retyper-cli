@@ -9,7 +9,7 @@ private let remoteScreens = [
     "com.microsoft.rdc", "com.citrix.receiver.icaviewer", "com.omnissa.horizon.client", "com.vmware.horizon", "com.amazon.workspaces",
     "com.nomachine.", "com.realvnc.", "com.tigervnc.", "com.p5sys.jump.mac.viewer", "com.edovia.screens", "com.splashtop.",
     "com.devolutions.remotedesktopmanager", "com.lemonmojo.royaltsx", "com.moonlight-stream.moonlight", "tv.parsec.",
-    "com.parallels.desktop.console", "com.2x.client.mac", "com.vmware.fusion", "com.utmapp.utm", "org.virtualbox.app.virtualbox", "codes.rambo.virtualbuddy",
+    "com.parallels.desktop.console", "com.parallels.winapp.", "com.vmware.proxyapp", "com.2x.client.mac", "com.vmware.fusion", "com.utmapp.utm", "org.virtualbox.app.virtualbox", "codes.rambo.virtualbuddy",
 ]
 
 func isRemoteScreen(_ bundleID: String?) -> Bool {

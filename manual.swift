@@ -408,7 +408,9 @@ extension Core {
         // holds more than one line (security pass before 0.1, 2026-11-11). An app switch since clears selPending already.
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == retypeApp, !secure() else { trace("selection not typed"); return }
         // Nor anything long: a line of a log or of JSON would be typed letter by letter, with no way to stop it.
-        if new.utf16.count > 500 || new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
+        // Where a paste is refused (paste()), it is typed after all.
+        let long = new.utf16.count > 500 && (s.element != nil || TTY.state(of: frontPid) == .none)
+        if long && !new.unicodeScalars.contains(where: { $0.value < 32 && $0.value != 9 }) || new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
         // Escape and its like in a selection (a terminal's output, a control character in a file) are never typed.
         guard !new.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { trace("control characters: not typed"); return }
         let layout = s.layout, back = overSelection ? 0 : (s0.selected ? 1 : old.count), keys = keysSeen, n = resets
@@ -493,7 +495,7 @@ extension Core {
         borrowed = nil
         let pb = NSPasteboard.general
         guard pb.changeCount == b.count else { return }
-        pb.prepareForNewContents(with: .currentHostOnly)   // it may have been kept on this Mac on purpose; that cannot be read
+        pb.clearContents()
         pb.writeObjects(b.items.map { pairs in
             let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
             i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
@@ -610,12 +612,12 @@ extension Core {
         let start = CACurrentMediaTime()
         // The put-back is marked transient (nspasteboard.org), so clipboard history apps don't record it as a new copy.
         func restore() {
-            pb.prepareForNewContents(with: .currentHostOnly)   // as in giveBack
+            pb.clearContents()
             pb.writeObjects(saved.map { pairs in
                 let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
                 i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
         }
-        var seen = before
+        var seen = before, early = false   // early: the change began in time, so it is ours however long it takes
         func check() {
             let late = CACurrentMediaTime() - start >= 0.4
             // The person's own ⌘C or ⌘X since: the clipboard is theirs, whatever it holds.
@@ -624,8 +626,9 @@ extension Core {
             // while it is still empty of text it is waited for. Late, only a single change is taken for ours.
             let count = pb.changeCount, still = count == seen
             seen = count
+            if count != before, !late { early = true }
             if count != before, !late, !still || pb.string(forType: .string) == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: check); return }
-            if count == before + 1 || count != before && !late {
+            if count != before, early || count == before + 1 {
                 var text = pb.string(forType: .string)
                 // With nothing selected some editors copy the whole line (VS Code, Sublime Text): no selection.
                 if let t = text, t.last?.isNewline == true, !t.dropLast().contains(where: { $0.isNewline }) { text = nil }

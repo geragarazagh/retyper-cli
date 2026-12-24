@@ -693,6 +693,8 @@ let undoBySwitchMargin: Float = 4.5
     /// The retype itself is made in the tap, behind the keys already waiting there (fence): posted from here, its
     /// Backspaces would land after them. A key that comes first makes it itself (keyDown, `deferred`).
     private func followFenced() {
+        // Nothing typed to change: no key of ours through everybody's taps at each switch.
+        if items.isEmpty, let w = deferred { deferred = nil; follow(w.new, from: w.old, nil, alone: true); return }
         fence { proxy in
             guard let w = self.deferred else { return }
             self.deferred = nil
