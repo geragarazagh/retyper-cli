@@ -73,12 +73,13 @@ private weak var tapCore: Core?
                        object: nil, suspensionBehavior: .deliverImmediately)
         dn.addObserver(self, selector: #selector(sourcesChanged), name: NSNotification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
                        object: nil, suspensionBehavior: .deliverImmediately)
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+        // queue nil: posted on the main thread as it is, while .main is the queue an open alert holds (onMain).
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { [weak self] n in
             let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
             MainActor.assumeIsolated { self?.core.appChanged(pid) }
         }
         // A swipe to another full-screen window of the same app: no app comes to the front, the caret is elsewhere.
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { self?.core.reset("another Space") }
         }
         // Some app's Accessibility changed, perhaps this one's. The notification comes a moment before the change holds.
