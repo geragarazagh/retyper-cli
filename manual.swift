@@ -410,9 +410,7 @@ extension Core {
         // Nor anything long: a line of a log or of JSON would be typed letter by letter, with no way to stop it.
         // With a terminal in the app (VS Code) nothing may be pasted, and it is typed after all.
         let long = new.utf16.count > 500 && (s.element != nil || TTY.state(of: frontPid) == .none)
-        let lines = new.contains(where: { $0.isNewline || $0 == "\t" })
-        // A long line whose paste is refused (a password on the clipboard, a clipboard from the iPhone) is typed after all.
-        if lines || long && !new.unicodeScalars.contains(where: { $0.value < 32 && $0.value != 9 }), paste(new, s) || lines { return }
+        if long && !new.unicodeScalars.contains(where: { $0.value < 32 && $0.value != 9 }) || new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
         // Escape and its like in a selection (a terminal's output, a control character in a file) are never typed.
         guard !new.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { trace("control characters: not typed"); return }
         let layout = s.layout, back = overSelection ? 0 : (s0.selected ? 1 : old.count), keys = keysSeen, n = resets
@@ -435,16 +433,15 @@ extension Core {
     /// A selection of several lines in an app that takes no text through Accessibility (Electron, Chromium, Safari):
     /// typed, its line breaks would be Return, which sends a chat message. Pasted, they are only text. So the text goes on
     /// the clipboard for a moment, ⌘V puts it over the selection, and what was on the clipboard comes back.
-    /// False when nothing may be pasted here now.
-    private func paste(_ text: String, _ s0: SelectionChange) -> Bool {
+    private func paste(_ text: String, _ s0: SelectionChange) {
         var s = s0
         // Never into a terminal: there a pasted line break runs the line. An app with a terminal in it (VS Code) is
         // pasted into only where Accessibility said that the focus is a text to edit.
-        guard s.element != nil || TTY.state(of: frontPid) == .none else { trace("several lines: a terminal"); return false }
+        guard s.element != nil || TTY.state(of: frontPid) == .none else { trace("several lines: a terminal"); return }
         let pb = NSPasteboard.general
         // A password on the clipboard is not moved about (copySelection has the same rule).
         guard !copying, pb.types?.contains(NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")) != true,
-              pb.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) != true else { trace("several lines: the clipboard is in use"); return false }
+              pb.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) != true else { trace("several lines: the clipboard is in use"); return }
         giveBack()
         let saved = Core.contents(of: pb)
         let item = NSPasteboardItem()
@@ -465,7 +462,6 @@ extension Core {
         onMain(after: 2) { [weak self] in if self?.borrowed?.count == count { self?.giveBack() } }
         s.selected = false; s.pasted = true
         selPending = s
-        return true
     }
 
     /// Pressed again over pasted lines: the app's own Undo. Backspaces can't be counted here, an editor may indent or trim
