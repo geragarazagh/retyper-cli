@@ -95,6 +95,7 @@ let undoBySwitchMargin: Float = 4.5
     var borrowed: (items: [[(NSPasteboard.PasteboardType, Data)]], count: Int)?   // the clipboard while lines are pasted (manual.swift)
     var retypeQueued: CFTimeInterval?   // a press of the Retype key waits for its turn since then (manual.swift)
     var fences: [(at: CFTimeInterval, act: (CGEventTapProxy) -> Void)] = []
+    var trimmed = 0                 // items dropped from the front so far (trim): a place kept over a fence moves by it
     var keysSeen = 0                // keys of the person's that passed the tap
     var resets = 0
     var retypeApp: pid_t?
@@ -103,6 +104,7 @@ let undoBySwitchMargin: Float = 4.5
     var lineBusy = false
     let ttyQueue = DispatchQueue(label: "tty", qos: .userInitiated)
     var frontPid: pid_t = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0   // kept by main.swift
+    var remote = isRemoteScreen(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)   // another computer's screen is in front: its keys are its own (remote.swift)
     var copiedByHand = false        // a real ⌘C or ⌘X while ours was under way
     var copying = false     // a ⌘C of the selection is under way (manual.swift, copySelection)   // the front app when the Retype key was pressed: typing waits for no app switch
 
@@ -209,7 +211,7 @@ let undoBySwitchMargin: Float = 4.5
         if let cur, detector?.layouts[cur].script == .cyrillic { lastCyr = cur }
         expectID = nil   // a layout of ours still announced late is not the person's next press of the language key
         dropTrees(except: pid)
-        if let pid { frontPid = pid }
+        if let pid { frontPid = pid; remote = isRemoteScreen(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) }
     }
 
     /// The system says the input source changed (main.swift).
@@ -265,9 +267,14 @@ let undoBySwitchMargin: Float = 4.5
         let c = lineAt?.pid == pid ? lineAt : nil
         if !lineBusy, pid != 0, c == nil || CACurrentMediaTime() - c!.at > (c!.line == .none ? 2 : 0.1) {
             lineBusy = true
+            let asked = CACurrentMediaTime()
             ttyQueue.async {
                 let l = TTY.state(of: pid)
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.lineAt = (pid, CACurrentMediaTime(), l); self.lineBusy = false } }
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    self.lineBusy = false
+                    if let n = self.lineAt, n.pid == pid, n.at > asked { return }   // measured afresh in the tap meanwhile: that is newer
+                    self.lineAt = (pid, CACurrentMediaTime(), l)
+                } }
             }
         }
         return c?.line ?? .none
@@ -291,7 +298,8 @@ let undoBySwitchMargin: Float = 4.5
     func trim() {
         let cut = items.count - 80
         guard cut > 0 else { return }
-        items.removeFirst(cut); runStart = max(0, runStart - cut)
+        if wordStart(before: items.count) < cut { reset("a word too long"); blind = true; return }   // only its tail would be retyped
+        items.removeFirst(cut); trimmed += cut; runStart = max(0, runStart - cut)
         if let p = pending { if p.start >= cut { pending!.start -= cut } else { pending = nil } }
         if let p = again { if p.start >= cut { again!.start -= cut } else { again = nil } }
     }
@@ -333,7 +341,10 @@ let undoBySwitchMargin: Float = 4.5
         // A panel's field (Spotlight) is set through Accessibility: keys there lose their first Backspace.
         if let (el, text) = Core.panelField(), text.hasSuffix(String(old)) {
             let set = String(text.dropLast(old.count)) + String(now)
-            if AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, set as CFTypeRef) == .success {
+            // A field may answer «success» and keep its text (setSelection knows such): then it is typed after all.
+            var v: CFTypeRef?
+            if AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, set as CFTypeRef) == .success,
+               AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &v) != .success || set == text || v as? String != text {
                 items.replaceSubrange(start..., with: new)
                 trace("retype «\(String(old))» -> «\(String(now))» (set in the panel's field)")
                 return
@@ -381,7 +392,7 @@ let undoBySwitchMargin: Float = 4.5
         let mark = event.getIntegerValueField(.eventSourceUserData)
         if mark == ownMarker { return pass }
         if mark == fenceMarker { if !fences.isEmpty { fences.removeFirst().act(proxy) }; return nil }
-        guard enabled, detector != nil else { return pass }
+        guard enabled, !remote, detector != nil else { return pass }
         switch type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             clearTaps()
@@ -439,7 +450,7 @@ let undoBySwitchMargin: Float = 4.5
         // Unless another shortcut (⌥⌫, ⌥←) came in between: the word may be gone.
         if let w = deferred, !(cmd || ctrl || opt) {
             deferred = nil
-            if comboAt != nil, comboCode != w.code { reset("shortcut") } else { follow(w.new, from: w.old, proxy) }
+            if comboAt != nil, comboCode != w.code { reset("shortcut") } else if now - w.at < 3 { follow(w.new, from: w.old, proxy) }
         }
 
         if cmd && code == Core.commandKey("z") && !ctrl && !opt && !f.contains(.maskShift) {
@@ -657,7 +668,7 @@ let undoBySwitchMargin: Float = 4.5
         if expectID == id { expectID = nil; return }
         expectID = nil
         again = nil
-        if secure() { reset("secure input"); return }
+        if remote || secure() { reset("secure input"); return }
         // «Automatically switch to a document's input source»: a click into another window, or ⌘` and the like, changed the
         // layout, not the person. Nothing there was typed in the wrong one (review 2026-12-22).
         if click == .text { reset("the document's own layout"); return }
@@ -671,8 +682,23 @@ let undoBySwitchMargin: Float = 4.5
         trace("switch \(old.map { d.layouts[$0].id } ?? "-") -> \(id)")
         // While ⌥ (or ⌘, ⌃) of the language key is still held, macOS's switching is not over: keys posted then made it
         // switch back (seen on 26, 8 ms later). So the retype waits for the modifiers to be let go, or for the next key.
-        if proxy == nil && Core.modifiersHeld() { deferred = (new, old, CACurrentMediaTime(), by); waitForRelease(); return }
+        if proxy == nil {
+            deferred = (new, old, CACurrentMediaTime(), by)
+            if Core.modifiersHeld() { waitForRelease() } else { followFenced() }
+            return
+        }
         follow(new, from: old, proxy)
+    }
+
+    /// The retype itself is made in the tap, behind the keys already waiting there (fence): posted from here, its
+    /// Backspaces would land after them. A key that comes first makes it itself (keyDown, `deferred`).
+    private func followFenced() {
+        fence { proxy in
+            guard let w = self.deferred else { return }
+            self.deferred = nil
+            if self.comboAt != nil, self.comboCode != w.code { self.reset("shortcut"); return }
+            self.follow(w.new, from: w.old, proxy, alone: true)
+        }
     }
 
     var deferred: (new: Int, old: Int?, at: CFTimeInterval, code: Int)?   // code: the key that switched
@@ -694,15 +720,14 @@ let undoBySwitchMargin: Float = 4.5
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.015) { [weak self] in
             guard let self, let w = self.deferred else { return }
             if Core.modifiersHeld() && CACurrentMediaTime() - w.at < 3 { self.waitForRelease(); return }
-            self.deferred = nil
-            if self.comboAt != nil, self.comboCode != w.code { self.reset("shortcut"); return }
-            self.follow(w.new, from: w.old, nil)
+            self.followFenced()
         }
     }
 
     /// What a switch by the person does to the text: the span of our last change follows the layout (back where it was
     /// typed = undo), or the last word is retyped, or a selection converted.
-    func follow(_ new: Int, from old: Int?, _ proxy: CGEventTapProxy?) {
+    /// `alone`: no key of the person's is on its way.
+    func follow(_ new: Int, from old: Int?, _ proxy: CGEventTapProxy?, alone: Bool = false) {
         guard let d = detector, cur == new else { return }
         dropCaps()
         defer { runStart = items.count }
@@ -747,7 +772,8 @@ let undoBySwitchMargin: Float = 4.5
             pending = Action(start: ws, count: word.count, orig: word, origLayout: from, auto: false, typed: d.layouts[from].read(d.bare(keys)))
             return
         }
-        if items.isEmpty { convertSelection(to: new, from: old, proxy) }
+        // Not in the tap: another app's Accessibility answer can take a while.
+        if items.isEmpty, alone { let n = resets, k = keysSeen; DispatchQueue.main.async { if self.resets == n, self.keysSeen == k { self.convertSelection(to: new) } } }
     }
 
     // MARK: selection
@@ -756,9 +782,8 @@ let undoBySwitchMargin: Float = 4.5
     /// layout (it was typed in the wrong one), it is retyped as the keys that made it read there, and that layout is
     /// selected; the same judgement as the automatic fix, over the whole selection. Text that reads right is left alone,
     /// so selecting a word and switching to type over it in the other language changes nothing.
-    func convertSelection(to new: Int, from old: Int?, _ proxy: CGEventTapProxy?) {
-        // Inside the tap a key of the person's is on its way: it replaces the selection first, and the text would follow it.
-        guard proxy == nil, AXIsProcessTrusted(), case let .text(text, el) = Core.selection(), !text.isEmpty,
+    func convertSelection(to new: Int) {
+        guard AXIsProcessTrusted(), case let .text(text, el) = Core.selection(), !text.isEmpty,
               let p = plan(text, preferred: new), var s = selectionCycle(text, preferred: new, first: p.target) else { return }
         retypeApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // The first step of the Retype key's cycle: that key pressed next goes on from here.
@@ -815,6 +840,7 @@ struct Exceptions {
 
     mutating func reload() {
         stamp = Exceptions.changedAt()
+        if Exceptions.unreadable { return }   // the words known so far go on holding
         let text = (try? String(contentsOf: Exceptions.file, encoding: .utf8)) ?? ""
         words = []; learned = [:]
         for line in text.split(whereSeparator: \.isNewline).map({ Exceptions.norm(String($0)) }) where !line.isEmpty {

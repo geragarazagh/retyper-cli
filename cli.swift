@@ -281,7 +281,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
             toLang = args[i + 1]; i += 2
         case "--":   // what follows is text, whatever it looks like
             textParts += args[(i + 1)...]; i = args.count; literal = true
-        case let a where a.hasPrefix("--") && a.dropFirst(2).allSatisfy({ $0.isLetter }):
+        case let a where a.hasPrefix("--") && a.dropFirst(2).first?.isLetter == true:
             rtFail("Unknown flag \(a) (put -- before a text that begins with it).\n\(usage)")
         default:
             textParts.append(args[i]); i += 1
@@ -342,7 +342,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     var lastLayout: Int? = nil
     for idx in tokens.indices {
         if tokens[idx].isSpace {
-            if tokens[idx].text.contains("\n") { ctx.prevRun = []; wordIdxHistory = []; lastLayout = nil }
+            if tokens[idx].text.contains(where: { $0.isNewline || $0 == "\t" }) { ctx.prevRun = []; wordIdxHistory = []; lastLayout = nil }
             continue
         }
         let word = tokens[idx].text
@@ -481,6 +481,7 @@ private let rtAccessHint = "Retyper does not hear the keys: turn it on in System
     let access = AXIsProcessTrusted()
     // The running copy writes its process number once its tap is on (main.swift, tapOn): that, and only that, says it works.
     let watching = rtWatching()
+    let secure = IsSecureEventInputEnabled()   // some app keeps every key to itself: a password field, or one that forgot to let go
     let layouts = Core.enabledLayoutIDs()
     let exc = Exceptions().list
     if json {
@@ -488,6 +489,8 @@ private let rtAccessHint = "Retyper does not hear the keys: turn it on in System
             "version": version,
             "running": running,
             "watching": watching,
+            "secureInput": secure,
+            "exceptionsReadable": !Exceptions.unreadable,
             "terminalAccessibility": access,
             "layouts": layouts,
             "exceptionsCount": exc.count,
@@ -498,10 +501,10 @@ private let rtAccessHint = "Retyper does not hear the keys: turn it on in System
     }
     print("version: \(version)")
     print("running: \(running ? "yes" : "no")")
-    print("watching: \(watching ? "yes" : "no")\(running && !watching ? " (Retyper does not hear the keys: it needs its own Accessibility grant)" : "")")
+    print("watching: \(watching ? "yes" : "no")\(running && !watching ? " (Retyper does not hear the keys: it needs its own Accessibility grant)" : watching && secure ? " (but no keys now: some app has Secure Input on, as in a password field)" : "")")
     print("terminalAccessibility: \(access ? "yes" : "no") (this terminal's grant, not Retyper's; Retyper's is in System Settings > Privacy & Security > Accessibility, on macOS 27 «Device Control and Data Access»)")
     print("layouts: \(layouts.joined(separator: ", "))")
-    print("exceptions: \(exc.count) (\(Exceptions.file.path))")
+    print("exceptions: \(Exceptions.unreadable ? "can't be read as UTF-8 text" : "\(exc.count)") (\(Exceptions.file.path))")
     print("retypeKey: \(rtKeySpec(rtKeyRead()))")
     print("openAtLogin: \(rtLogin.status == .enabled ? "yes" : "no")")
     exit(0)

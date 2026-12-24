@@ -249,8 +249,10 @@ extension Core {
             let word = Array(items[ws..<end])
             let from = word[0].layout
             if word.allSatisfy({ $0.layout == from }) {
-                let n = resets
+                let n = resets, cut = trimmed
                 fence { proxy in
+                    let ws = ws - (self.trimmed - cut)
+                    guard ws >= 0 else { return }
                     // Typed on meanwhile, the word has grown; what stood there must still stand as typed.
                     let now = Array(self.items.dropFirst(ws).prefix { $0.boundary == nil })
                     guard self.resets == n, self.pending == nil, now.count >= word.count, now.allSatisfy({ $0.layout == from }) else { trace("retype key: typed on"); return }
@@ -405,7 +407,8 @@ extension Core {
         // (the selection is read up to half a second later), if a password field took the focus, or if the selection
         // holds more than one line (security pass before 0.1, 2026-11-11). An app switch since clears selPending already.
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == retypeApp, !secure() else { trace("selection not typed"); return }
-        if new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
+        // Nor anything long: a line of a log or of JSON would be typed letter by letter, with no way to stop it.
+        if new.utf16.count > 500 || new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
         // Escape and its like in a selection (a terminal's output, a control character in a file) are never typed.
         guard !new.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { trace("control characters: not typed"); return }
         let layout = s.layout, back = overSelection ? 0 : (s0.selected ? 1 : old.count), keys = keysSeen, n = resets
@@ -490,7 +493,7 @@ extension Core {
         borrowed = nil
         let pb = NSPasteboard.general
         guard pb.changeCount == b.count else { return }
-        pb.clearContents()
+        pb.prepareForNewContents(with: .currentHostOnly)   // it may have been kept on this Mac on purpose; that cannot be read
         pb.writeObjects(b.items.map { pairs in
             let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
             i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
@@ -589,7 +592,8 @@ extension Core {
         let remote = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
         // A terminal that answers no Accessibility: what is selected there is its output, not text to edit. By name: an editor
         // with a terminal in it has a line too.
-        let terminal = ["org.alacritty", "com.github.wez.wezterm", "net.kovidgoyal.kitty", "dev.warp.Warp-Stable"].contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
+        let terminal = ["org.alacritty", "com.github.wez.wezterm", "net.kovidgoyal.kitty", "dev.warp.Warp-Stable",
+                        "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio"].contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
         if copying || terminal || pb.types?.contains(remote) == true || pb.types?.contains(concealed) == true || NSWorkspace.shared.frontmostApplication?.processIdentifier != retypeApp
             || secure() { done(nil); return }
         copying = true; copiedByHand = false
@@ -606,16 +610,22 @@ extension Core {
         let start = CACurrentMediaTime()
         // The put-back is marked transient (nspasteboard.org), so clipboard history apps don't record it as a new copy.
         func restore() {
-            pb.clearContents()
+            pb.prepareForNewContents(with: .currentHostOnly)   // as in giveBack
             pb.writeObjects(saved.map { pairs in
                 let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
                 i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
         }
+        var seen = before
         func check() {
             let late = CACurrentMediaTime() - start >= 0.4
             // The person's own ⌘C or ⌘X since: the clipboard is theirs, whatever it holds.
             if copiedByHand { copying = false; done(nil); return }
-            if pb.changeCount == before + 1 {
+            // Some apps change the clipboard twice for one copy, emptied and then filled: it is read once it stands still, and
+            // while it is still empty of text it is waited for. Late, only a single change is taken for ours.
+            let count = pb.changeCount, still = count == seen
+            seen = count
+            if count != before, !late, !still || pb.string(forType: .string) == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: check); return }
+            if count == before + 1 || count != before && !late {
                 var text = pb.string(forType: .string)
                 // With nothing selected some editors copy the whole line (VS Code, Sublime Text): no selection.
                 if let t = text, t.last?.isNewline == true, !t.dropLast().contains(where: { $0.isNewline }) { text = nil }
@@ -624,7 +634,7 @@ extension Core {
                 trace("copied «\(text?.prefix(40) ?? "-")», clipboard restored")
                 copying = false
                 done(late ? nil : text)   // a copy that came late is not typed over: the moment has passed
-            } else if pb.changeCount == before && CACurrentMediaTime() - start < 2 {
+            } else if count == before && CACurrentMediaTime() - start < 2 {
                 // Too slow for the retype, but the copy may still land (a busy Electron app): watch on, to put back.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: check)
             } else { copying = false; trace("⌘C: no copy of ours to put back"); done(nil) }   // nothing, or someone else's copy

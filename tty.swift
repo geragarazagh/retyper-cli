@@ -112,7 +112,9 @@ enum TTY {
     /// The state of the app in front. Which of its ttys has the focus can't be seen, so any of them counts: a password
     /// anywhere wins, then anything busy; .prompt only when every one is a shell at its prompt.
     static func state(of app: pid_t) -> Line {
-        let ls = lines(of: app).map { $0.line }
+        let ps = procs()
+        if ps.isEmpty { return .busy }   // the list was refused: not a word on what is in front
+        let ls = lines(of: app, ps).map { $0.line }
         if ls.contains(.password) { return .password }
         if ls.contains(.busy) { return .busy }
         return ls.isEmpty ? .none : .prompt
