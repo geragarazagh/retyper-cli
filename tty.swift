@@ -65,7 +65,19 @@ enum TTY {
         let argc = Int(buf.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
         // The program's path, zeros, then the arguments, each ended by a zero.
         let parts = buf[4..<size].drop { $0 != 0 }.drop { $0 == 0 }.split(separator: 0, maxSplits: argc, omittingEmptySubsequences: false).prefix(argc)
-        return parts.dropFirst().allSatisfy { a in a.first == UInt8(ascii: "-") && (a.dropFirst().first == UInt8(ascii: "-") || !a.contains(UInt8(ascii: "c"))) }
+        return interactive(parts.dropFirst().map { String(decoding: $0, as: UTF8.self) })
+    }
+
+    /// The same for its arguments: every one an option, none of them -c. The value of an option that takes one is no script:
+    /// VS Code starts its bash with `--init-file …/shellIntegration-bash.sh`.
+    static func interactive(_ args: [String]) -> Bool {
+        var value = false
+        for a in args {
+            if value { value = false; continue }
+            if ["--init-file", "--rcfile", "-o", "+o", "-O", "+O"].contains(a) { value = true; continue }
+            guard a.hasPrefix("-"), a.hasPrefix("--") || !a.contains("c") else { return false }
+        }
+        return true
     }
 
     /// The ttys whose processes descend from `app`, each with what its line waits for. Empty: not a terminal.
