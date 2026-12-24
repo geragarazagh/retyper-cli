@@ -361,7 +361,7 @@ public final class Detector {
     let letters = rs[t].text.filter { $0.isLetter }
     // «тРНК», «мтДНК»: a small letter or two before capitals is an abbreviation, not a Latin non-word typed in Russian («nHYR»).
     let big = letters.drop { $0.isLowercase }, small = letters.count - big.count
-    if layouts[t].script == .cyrillic, !rs[a].isWord, (1...2).contains(small), big.count >= 2, big.allSatisfy({ $0.isUppercase }) { return .right }
+    if layouts[t].script == .cyrillic, !rs[a].isWord, (1...2).contains(small), big.count > small, big.allSatisfy({ $0.isUppercase }) { return .right }
     let caps = letters.count >= 2 && letters.allSatisfy { $0.isUppercase }
     let short = n <= opt.shortLen || (caps && n <= opt.capsShort)
     // after a number a short word is a unit ("3 шт", "5 kg", "100 гб"), not a slip
