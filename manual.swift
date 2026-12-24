@@ -408,7 +408,7 @@ extension Core {
         // holds more than one line (security pass before 0.1, 2026-11-11). An app switch since clears selPending already.
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == retypeApp, !secure() else { trace("selection not typed"); return }
         // Nor anything long: a line of a log or of JSON would be typed letter by letter, with no way to stop it.
-        // Where a paste is refused (paste()), it is typed after all.
+        // With a terminal in the app (VS Code) nothing may be pasted, and it is typed after all.
         let long = new.utf16.count > 500 && (s.element != nil || TTY.state(of: frontPid) == .none)
         if long && !new.unicodeScalars.contains(where: { $0.value < 32 && $0.value != 9 }) || new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
         // Escape and its like in a selection (a terminal's output, a control character in a file) are never typed.
@@ -495,7 +495,7 @@ extension Core {
         borrowed = nil
         let pb = NSPasteboard.general
         guard pb.changeCount == b.count else { return }
-        pb.clearContents()
+        pb.clearContents()   // open to the person's other devices, as an ordinary copy is: whether it was kept to this Mac cannot be read
         pb.writeObjects(b.items.map { pairs in
             let i = NSPasteboardItem(); for (t, d) in pairs { i.setData(d, forType: t) }
             i.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")); return i })
@@ -623,7 +623,7 @@ extension Core {
             // The person's own ⌘C or ⌘X since: the clipboard is theirs, whatever it holds.
             if copiedByHand { copying = false; done(nil); return }
             // Some apps change the clipboard twice for one copy, emptied and then filled: it is read once it stands still, and
-            // while it is still empty of text it is waited for. Late, only a single change is taken for ours.
+            // while it is still empty of text it is waited for. Late, only a single change is taken for ours, or one that began in time.
             let count = pb.changeCount, still = count == seen
             seen = count
             if count != before, !late { early = true }
