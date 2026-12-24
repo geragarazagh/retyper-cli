@@ -211,7 +211,7 @@ extension Core {
     /// Just after the callback; presses made before it is done wait at the tap, before the fence, and are dropped there.
     private func queued(_ act: @escaping () -> Void) {
         retypeQueued = CACurrentMediaTime()
-        DispatchQueue.main.async { act(); self.fence { _ in self.retypeQueued = nil } }
+        onMain { act(); self.fence { _ in self.retypeQueued = nil } }
     }
 
     func retypeAfter(asked: Bool = false) {
@@ -226,7 +226,7 @@ extension Core {
         // Electron and Chromium build their Accessibility tree only when asked: ask, look again a moment later.
         if case .unknown = sel, !asked, AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, Core.isChromium(app) {
             askTree(app.processIdentifier)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.retypeAfter(asked: true) }
+            onMain(after: 0.15) { self.retypeAfter(asked: true) }
             return
         }
         // VS Code's editor (Monaco) shows Accessibility an empty selection unless its screen reader mode is on: in
@@ -257,7 +257,7 @@ extension Core {
                     let now = Array(self.items.dropFirst(ws).prefix { $0.boundary == nil })
                     guard self.resets == n, self.pending == nil, now.count >= word.count, now.allSatisfy({ $0.layout == from }) else { trace("retype key: typed on"); return }
                     let a = Action(start: ws, count: now.count, orig: now, origLayout: from, auto: false, typed: d.layouts[from].read(d.bare(now.map { $0.key })))
-                    if self.step(a, proxy) { trace("retype key: word") } else { DispatchQueue.main.async { self.retypeSelection() } }
+                    if self.step(a, proxy) { trace("retype key: word") } else { onMain { self.retypeSelection() } }
                 }
                 return
             }
@@ -357,7 +357,7 @@ extension Core {
             #endif
             if !asked, !testClipboard, let app = NSWorkspace.shared.frontmostApplication, Core.isChromium(app) {
                 askTree(app.processIdentifier)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.retypeSelection(asked: true) }
+                onMain(after: 0.15) { self.retypeSelection(asked: true) }
                 return
             }
             copySelection { [weak self] text in
@@ -410,7 +410,9 @@ extension Core {
         // Nor anything long: a line of a log or of JSON would be typed letter by letter, with no way to stop it.
         // With a terminal in the app (VS Code) nothing may be pasted, and it is typed after all.
         let long = new.utf16.count > 500 && (s.element != nil || TTY.state(of: frontPid) == .none)
-        if long && !new.unicodeScalars.contains(where: { $0.value < 32 && $0.value != 9 }) || new.contains(where: { $0.isNewline || $0 == "\t" }) { paste(new, s); return }
+        let lines = new.contains(where: { $0.isNewline || $0 == "\t" })
+        // A long line whose paste is refused (a password on the clipboard, a clipboard from the iPhone) is typed after all.
+        if lines || long && !new.unicodeScalars.contains(where: { $0.value < 32 && $0.value != 9 }), paste(new, s) || lines { return }
         // Escape and its like in a selection (a terminal's output, a control character in a file) are never typed.
         guard !new.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { trace("control characters: not typed"); return }
         let layout = s.layout, back = overSelection ? 0 : (s0.selected ? 1 : old.count), keys = keysSeen, n = resets
@@ -433,15 +435,16 @@ extension Core {
     /// A selection of several lines in an app that takes no text through Accessibility (Electron, Chromium, Safari):
     /// typed, its line breaks would be Return, which sends a chat message. Pasted, they are only text. So the text goes on
     /// the clipboard for a moment, ⌘V puts it over the selection, and what was on the clipboard comes back.
-    private func paste(_ text: String, _ s0: SelectionChange) {
+    /// False when nothing may be pasted here now.
+    private func paste(_ text: String, _ s0: SelectionChange) -> Bool {
         var s = s0
         // Never into a terminal: there a pasted line break runs the line. An app with a terminal in it (VS Code) is
         // pasted into only where Accessibility said that the focus is a text to edit.
-        guard s.element != nil || TTY.state(of: frontPid) == .none else { trace("several lines: a terminal"); return }
+        guard s.element != nil || TTY.state(of: frontPid) == .none else { trace("several lines: a terminal"); return false }
         let pb = NSPasteboard.general
         // A password on the clipboard is not moved about (copySelection has the same rule).
         guard !copying, pb.types?.contains(NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")) != true,
-              pb.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) != true else { trace("several lines: the clipboard is in use"); return }
+              pb.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) != true else { trace("several lines: the clipboard is in use"); return false }
         giveBack()
         let saved = Core.contents(of: pb)
         let item = NSPasteboardItem()
@@ -453,15 +456,16 @@ extension Core {
         select(s.layout)
         reset("selection retyped")
         // 60 ms: an app that reads the clipboard straight after the change can still see the old text (as in STT).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+        onMain(after: 0.06) { [weak self] in
             guard let self, NSWorkspace.shared.frontmostApplication?.processIdentifier == self.retypeApp, !self.secure() else { self?.giveBack(); return }
             self.command(Core.commandKey("v"), "v")
         }
         // 2 s: a slow app reads the clipboard well after ⌘V, and would paste the old contents.
         let count = pb.changeCount
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in if self?.borrowed?.count == count { self?.giveBack() } }
+        onMain(after: 2) { [weak self] in if self?.borrowed?.count == count { self?.giveBack() } }
         s.selected = false; s.pasted = true
         selPending = s
+        return true
     }
 
     /// Pressed again over pasted lines: the app's own Undo. Backspaces can't be counted here, an editor may indent or trim
@@ -627,7 +631,7 @@ extension Core {
             let count = pb.changeCount, still = count == seen
             seen = count
             if count != before, !late { early = true }
-            if count != before, !late, !still || pb.string(forType: .string) == nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: check); return }
+            if count != before, !late, !still || pb.string(forType: .string) == nil { onMain(after: 0.01, check); return }
             if count != before, early || count == before + 1 {
                 var text = pb.string(forType: .string)
                 // With nothing selected some editors copy the whole line (VS Code, Sublime Text): no selection.
@@ -639,9 +643,9 @@ extension Core {
                 done(late ? nil : text)   // a copy that came late is not typed over: the moment has passed
             } else if count == before && CACurrentMediaTime() - start < 2 {
                 // Too slow for the retype, but the copy may still land (a busy Electron app): watch on, to put back.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: check)
+                onMain(after: 0.01, check)
             } else { copying = false; trace("⌘C: no copy of ours to put back"); done(nil) }   // nothing, or someone else's copy
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: check)
+        onMain(after: 0.01, check)
     }
 }

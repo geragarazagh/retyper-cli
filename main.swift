@@ -22,7 +22,7 @@ private weak var tapCore: Core?
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             // Switched off for being slow, or because the permission is gone: made anew, which only works with it. Keys
             // pressed meanwhile are missing from the word, and a fix would delete the wrong letters.
-            MainActor.assumeIsolated { tapCore?.reset("tap switched off"); DispatchQueue.main.async { (NSApp.delegate as? App)?.remakeTap() } }
+            MainActor.assumeIsolated { tapCore?.reset("tap switched off"); onMain { (NSApp.delegate as? App)?.remakeTap() } }
             return Unmanaged.passUnretained(event)
         }
         // The callback runs on the main run loop, where the tap was added.
@@ -97,26 +97,29 @@ private weak var tapCore: Core?
     // macOS's own question, which leads to Privacy & Security; asked at launch without the grant (no window to ask it again).
     func askAccess() {
         Access.shared.ask()
+        if looks > 0 { tryTap() }
     }
 
     // Quit, or an update putting itself in, within two seconds of pasted lines: the clipboard is still the person's.
     func applicationWillTerminate(_ n: Notification) { core.giveBack() }
 
-    // Accessibility can be granted at any moment: look every two seconds until it is (access.swift).
-    private var looking = false
+    // Accessibility can be granted at any moment: look every two seconds while the answer is awaited (access.swift), else
+    // twice a minute; macOS's news of a change, and the question asked again, bring a look at once.
+    private var looks = 0
     func tryTap() {
-        guard !tapOn, !looking else { return }
+        guard !tapOn else { return }
+        looks += 1
+        let n = looks
         if AXIsProcessTrusted() && startTap(core) { tapOn = true; UserDefaults.standard.removeObject(forKey: Access.restarted); return }
         Access.shared.look()
-        looking = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.looking = false; self?.tryTap() }
+        onMain(after: Access.shared.expecting ? 2 : 30) { [weak self] in if self?.looks == n { self?.tryTap() } }
     }
 
     @objc func accessChanged() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.remakeTap()
+        onMain(after: 0.5) { [weak self] in
+            guard let self else { return }
             Access.shared.changedNow()
-            if self?.tapOn == false { Access.shared.look() }
+            if self.tapOn { self.remakeTap() } else if self.looks > 0 { self.tryTap() }   // 0: the language models still load
         }
     }
 

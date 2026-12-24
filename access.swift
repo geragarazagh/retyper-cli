@@ -20,6 +20,9 @@ import ApplicationServices
     var windowShown: () -> Bool = { false }
     var needed: () -> Bool = { true }   // the tap is off
 
+    /// An answer may come any moment (look()).
+    var expecting: Bool { Date() < until }
+
     /// Something says that the permission changed: looked at for a minute, since the answer may lag behind the news.
     func changedNow() { until = max(until, Date().addingTimeInterval(60)) }
 
@@ -40,11 +43,9 @@ import ApplicationServices
             let p = Process()
             p.executableURL = exe; p.arguments = ["--has-access"]; p.environment = [:]
             let yes = (try? p.run()) != nil && { p.waitUntilExit(); return p.terminationStatus == 0 }()
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self.asking = false
-                    if yes && self.needed() { self.restart() }
-                }
+            onMain {
+                self.asking = false
+                if yes && self.needed() { self.restart() }
             }
         }
     }

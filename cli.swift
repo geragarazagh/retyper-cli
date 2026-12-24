@@ -374,8 +374,10 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
 
         // «пРИВЕТ»: Caps Lock left on, as the app sees it (caps.swift). In a text it shows as the case of each letter turned over.
         let turned = ks.map { k in Key(k.code, detector.layouts[t].read(k).contains(where: \.isLetter) ? !k.shift : k.shift, true) }
-        // Not from Latin to Latin: whether Caps Lock was on a finished text does not say, and «iOS» or «eBAY» is meant.
-        if let slip = detector.capsSlip(turned, typed: t, ctx), detector.layouts[slip.target].script == .cyrillic || detector.layouts[t].script == .cyrillic {
+        // Not from Latin to Latin: whether Caps Lock was on a finished text does not say, and «iOS» or «eBAY» is meant. Nor
+        // capitals with no vowel among them: «мРНК» is an abbreviation, though «мрнк» stands in the word list.
+        if let slip = detector.capsSlip(turned, typed: t, ctx), detector.layouts[slip.target].script == .cyrillic || detector.layouts[t].script == .cyrillic,
+           detector.layouts[slip.target].read(slip.keys).dropFirst().contains(where: { "аеёиоуыэюяіїєaeiouy".contains($0) }) {
             tokens[idx].text = detector.layouts[slip.target].read(slip.keys)
             ctx.prevScreen = tokens[idx].text; ctx.prevRun = []; wordIdxHistory = []; lastLayout = slip.target
             if detector.layouts[slip.target].script == .cyrillic { ctx.lastCyrillic = slip.target }

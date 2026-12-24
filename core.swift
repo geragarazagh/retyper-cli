@@ -31,6 +31,15 @@ func trace(_ s: @autoclosure () -> String) { FileHandle.standardError.write("\(S
 @inline(__always) func trace(_ s: @autoclosure () -> String) {}
 #endif
 
+/// On the main thread, from its run loop and not from a block of the main queue: an alert opened from such a block (Sparkle's
+/// «You're up to date») holds that queue until it is closed. A click then forgot no word, and the next fix put its Backspaces
+/// where the caret had gone; a terminal's password prompt went unseen (measured 2026-12-24; Unwindow's and HoldQ's way).
+func onMain(after seconds: Double = 0, _ act: @escaping @MainActor () -> Void) {
+    if seconds > 0 { DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + seconds) { onMain(act) }; return }
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { act() } }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+}
+
 /// One key as typed: its layout (index into the detector's layouts), or a word boundary.
 struct Item {
     var key: Key
@@ -270,11 +279,11 @@ let undoBySwitchMargin: Float = 4.5
             let asked = CACurrentMediaTime()
             ttyQueue.async {
                 let l = TTY.state(of: pid)
-                DispatchQueue.main.async { MainActor.assumeIsolated {
+                onMain {
                     self.lineBusy = false
                     if let n = self.lineAt, n.pid == pid, n.at > asked { return }   // measured afresh in the tap meanwhile: that is newer
                     self.lineAt = (pid, CACurrentMediaTime(), l)
-                } }
+                }
             }
         }
         return c?.line ?? .none
@@ -392,15 +401,15 @@ let undoBySwitchMargin: Float = 4.5
         let mark = event.getIntegerValueField(.eventSourceUserData)
         if mark == ownMarker { return pass }
         if mark == fenceMarker { if !fences.isEmpty { fences.removeFirst().act(proxy) }; return nil }
-        guard enabled, !remote, detector != nil else { return pass }
+        guard enabled, !remote || recording != nil, detector != nil else { return pass }   // recording: the keys go to our own window
         switch type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             clearTaps()
             // The window list is a WindowServer round trip: asked in the tap it held every click on the system while
             // the server was busy (6 s on a test machine, stress matrix 2026-11-27). Asked right after the click passes;
-            // the main queue is drained before the next tap event, so a key typed after the click still finds the reset.
+            // a block of the run loop runs before the next tap event, so a key typed after the click still finds the reset.
             let p = event.location
-            DispatchQueue.main.async { [weak self] in
+            onMain { [weak self] in
                 guard let self else { return }
                 if Core.onMenu(p) { self.clicked = .menu } else { self.reset("click"); self.clicked = .text }
             }
@@ -602,7 +611,7 @@ let undoBySwitchMargin: Float = 4.5
         if ch == " " { pending = Action(start: ws, count: orig.count, orig: orig, origLayout: from, auto: true, typed: typed, caps: true) }
         runStart = items.count
         trim()
-        DispatchQueue.main.async { capsLockOff() }   // not in the tap: it asks the system
+        onMain { capsLockOff() }   // not in the tap: it asks the system
     }
 
     /// The person goes on from a Caps Lock slip with the language key or the Retype key: the capitals are no part of
@@ -719,7 +728,7 @@ let undoBySwitchMargin: Float = 4.5
     }
 
     private func waitForRelease() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.015) { [weak self] in
+        onMain(after: 0.015) { [weak self] in
             guard let self, let w = self.deferred else { return }
             if Core.modifiersHeld() && CACurrentMediaTime() - w.at < 3 { self.waitForRelease(); return }
             self.followFenced()
@@ -775,7 +784,7 @@ let undoBySwitchMargin: Float = 4.5
             return
         }
         // Not in the tap: another app's Accessibility answer can take a while.
-        if items.isEmpty, alone { let n = resets, k = keysSeen; DispatchQueue.main.async { if self.resets == n, self.keysSeen == k { self.convertSelection(to: new) } } }
+        if items.isEmpty, alone { let n = resets, k = keysSeen; onMain { if self.resets == n, self.keysSeen == k { self.convertSelection(to: new) } } }
     }
 
     // MARK: selection
