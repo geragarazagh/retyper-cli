@@ -99,6 +99,9 @@ private weak var tapCore: Core?
         Access.shared.ask()
     }
 
+    // Quit, or an update putting itself in, within two seconds of pasted lines: the clipboard is still the person's.
+    func applicationWillTerminate(_ n: Notification) { core.giveBack() }
+
     // Accessibility can be granted at any moment: look every two seconds until it is (access.swift).
     private var looking = false
     func tryTap() {
