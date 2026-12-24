@@ -359,6 +359,8 @@ public final class Detector {
     // we only ever turn text into an ordinary word: letters, with ordinary punctuation around them
     if !rs[a].clean || (!rs[a].isWord && rs[a].shape < opt.plausFloor) { return d < -opt.gateSpace ? .right : .unsure }
     let letters = rs[t].text.filter { $0.isLetter }
+    // «тРНК», «дНТФ»: one small letter before capitals is an abbreviation, not a Latin non-word typed in Russian («nHYR»).
+    if layouts[t].script == .cyrillic, !rs[a].isWord, letters.count >= 3, letters.first!.isLowercase, letters.dropFirst().allSatisfy({ $0.isUppercase }) { return .right }
     let caps = letters.count >= 2 && letters.allSatisfy { $0.isUppercase }
     let short = n <= opt.shortLen || (caps && n <= opt.capsShort)
     // after a number a short word is a unit ("3 шт", "5 kg", "100 гб"), not a slip
