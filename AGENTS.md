@@ -11,6 +11,7 @@ Retyper with no window: local macOS keyboard-layout fixer (no text leaves the Ma
 - `detect.swift` — 100k-word frequency + character n-gram `Detector`, `Layout` (`UCKeyTranslate`), structural code/URL/flag guards, back-sweep.
 - `core.swift` — keystroke ring buffer (80 keys in RAM only), auto-fix replacement via `CGEventTapPostEvent`, `Exceptions` file (`~/Library/Application Support/Retyper/Exceptions.txt`, auto-reloaded on mtime change).
 - `manual.swift`, `cycle.swift` — forced Retype key (default `⌥⌥`, stored as `retypeKey`/`retypeMods` in defaults) and cycle through the installed languages (the other script's best reading first, then the rest by score, then back as typed), AX selection fallback.
+- `remote.swift` — remote desktops and virtual machines, by bundle id: while one is in front the keys pass untouched. No setting.
 - `tty.swift` — terminal password-prompt (`ECHO` off + `ICANON` on) and busy-tty guard across macOS terminals.
 - `data/{en,ru,uk}.{words,ngram}` — language models packed with LZFSE into `Contents/Resources/data/`.
 
