@@ -178,9 +178,9 @@ private func rtKeySpec(_ k: ManualKey) -> String {
 }
 
 /// The reverse: a double tap word, off, default, or a shortcut written ctrl+opt+r, ⌃⌥R or ⌃⌥Space. The window's rule for
-/// a recorded shortcut holds: ⌘, ⌥ or ⌃ in it, or a function key alone or with ⇧.
+/// a recorded shortcut holds: two modifiers, one of them ⌘, ⌥ or ⌃, or a function key (ManualKey.common).
 @MainActor private func rtKeyParse(_ raw: String) -> ManualKey? {
-    let s = raw.trimmingCharacters(in: .whitespaces)
+    let s = raw.trimmingCharacters(in: .whitespaces).lowercased()
     if s == "off" { return ManualKey(key: -2, mods: 0) }
     if s == "default" { return .standard }
     if let d = rtDoubles.first(where: { $0.0 == s }) { return ManualKey(key: -1, mods: d.1) }
@@ -205,7 +205,7 @@ private func rtKeySpec(_ k: ManualKey) -> String {
     guard args.count <= 1 else { rtFail(usage) }
     if let v = args.first {
         guard let k = rtKeyParse(v) else {
-            rtFail("Not a Retype key: \(v). Use option-twice, shift-twice, command-twice, control-twice, off, default, or a shortcut with ⌘, ⌥ or ⌃ such as ctrl+opt+r (a function key may stand alone), but none that apps use themselves (⌘C, ⌘Q…).")
+            rtFail("Not a Retype key: \(v). Use option-twice, shift-twice, command-twice, control-twice, off, default, a shortcut with two modifiers such as ctrl+opt+r, or a function key.")
         }
         rtKeyWrite(k)
     }
@@ -310,6 +310,10 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
         FileHandle.standardError.write(Data("Nothing to fix between: of en, ru and uk only \(langs.first ?? "none") is switched on in System Settings > Keyboard.\n".utf8))
     }
 
+    for l in [fromLang, toLang].compactMap({ $0 }) where !detector.layouts.contains(where: { $0.lang == l }) {
+        rtFail("No keyboard layout for \(l) is switched on in System Settings > Keyboard.")
+    }
+
     // Direct conversion when --from and --to are both specified.
     if let fl = fromLang, let tl = toLang {
         guard let fIdx = detector.layouts.firstIndex(where: { $0.lang == fl }),
@@ -367,6 +371,15 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
         if exc.has(plain) || exc.has(detector.trimmed(ks, in: t)) { ctx.prevScreen = word; ctx.prevRun = []; wordIdxHistory = []; continue }   // «yt!» for «yt»
         if lastLayout != nil && lastLayout != t { ctx.prevRun = []; wordIdxHistory = [] }
         lastLayout = t
+
+        // «пРИВЕТ»: Caps Lock left on, as the app sees it (caps.swift). In a text it shows as the case of each letter turned over.
+        let turned = ks.map { k in Key(k.code, detector.layouts[t].read(k).contains(where: \.isLetter) ? !k.shift : k.shift, true) }
+        if let slip = detector.capsSlip(turned, typed: t, ctx) {
+            tokens[idx].text = detector.layouts[slip.target].read(slip.keys)
+            ctx.prevScreen = tokens[idx].text; ctx.prevRun = []; wordIdxHistory = []; lastLayout = slip.target
+            if detector.layouts[slip.target].script == .cyrillic { ctx.lastCyrillic = slip.target }
+            continue
+        }
 
         var verdict = detector.decide(ks, typed: t, ctx, cyrillicPair: false)
         // The app's own order (core.swift, boundary): Latin ↔ Cyrillic, Russian ↔ Ukrainian, then the words learned.
@@ -449,6 +462,14 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     }
 }
 
+private func rtWatching() -> Bool {
+    CFPreferencesAppSynchronize(rtID as CFString)
+    guard let tap = CFPreferencesCopyAppValue(watchingKey as CFString, rtID as CFString) as? Int else { return false }
+    return rtOthers().contains { Int($0.processIdentifier) == tap }
+}
+
+private let rtAccessHint = "Retyper does not hear the keys: turn it on in System Settings > Privacy & Security > Accessibility (macOS 27: «Device Control and Data Access»)."
+
 @MainActor private func runStatus(_ args: [String], usage: String) -> Never {
     let json = args == ["--json"]
     guard args.isEmpty || json else { rtFail(usage) }
@@ -459,8 +480,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     // agent never reads "yes" as "the app can type" (2026-11-24: the key was called accessibility).
     let access = AXIsProcessTrusted()
     // The running copy writes its process number once its tap is on (main.swift, tapOn): that, and only that, says it works.
-    let tap = CFPreferencesCopyAppValue(watchingKey as CFString, rtID as CFString) as? Int
-    let watching = tap != nil && NSRunningApplication.runningApplications(withBundleIdentifier: rtID).contains { Int($0.processIdentifier) == tap }
+    let watching = rtWatching()
     let layouts = Core.enabledLayoutIDs()
     let exc = Exceptions().list
     if json {
@@ -506,7 +526,7 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
     """
     let guiFlags: Set<String> = ["--login", "--background"]
     guard let cmd = rest.first else {
-        if named { print(usage); exit(0) }
+        if named || isatty(STDIN_FILENO) != 0 { print(usage); exit(0) }   // the binary of a downloaded image, run in a terminal: no app starts there
         return false
     }
     switch cmd {
@@ -576,7 +596,13 @@ private func layoutKeys(_ word: String, in layout: Int, of d: Detector) -> [Key]
         guard tail.isEmpty else { rtFail(usage) }
         if !rtRunning() && !(rtLogin.status == .enabled && rtKickstart()) { rtOpen() }
         guard rtWait(10, rtRunning) else { rtFail("\(rtName) did not start." + (rtLogin.status == .enabled ? " Its login job may be stuck: \(retyperCliName) login off, then login on." : "")) }
-        print("running: yes"); exit(0)
+        print("running: yes")
+        // Running is not yet working: with no permission it hears no key, and there is no window to say so.
+        let hears = rtWait(5, rtWatching)
+        print("watching: \(hears ? "yes" : "no")")
+        print("openAtLogin: \(rtLogin.status == .enabled ? "yes" : "no")")
+        if !hears { FileHandle.standardError.write(Data((rtAccessHint + "\n").utf8)) }
+        exit(0)
     case "stop":
         guard tail.isEmpty else { rtFail(usage) }
         rtOthers().forEach { $0.terminate() }

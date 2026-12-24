@@ -52,8 +52,11 @@ struct ManualKey: Equatable {
         return ManualKey(key: key, mods: mods)
     }
 
-    /// Shortcuts every app has: taken as the Retype key, copying or quitting would stop working everywhere.
+    /// Shortcuts every app has: taken as the Retype key, copying or quitting would stop working everywhere. With one modifier
+    /// alone nearly every key is somebody's (⌃C and ⌃Z in a terminal, ⌘R, ⌘←, ⌥Space the language key, ⌥2 a character), but
+    /// for the function keys.
     var common: Bool {
+        if key >= 0, [cmdKey, optionKey, controlKey].contains(mods), !(ManualKey.named[key]?.hasPrefix("F") ?? false) { return true }
         guard mods == cmdKey || mods == cmdKey | shiftKey else { return false }
         // By the letter in the Latin layout: on Dvorak ⌘C is another key than on QWERTY.
         return [kVK_Tab, kVK_Space, kVK_Return].contains(key) || "CVXZASQWNOPFTHM,`".contains(ManualKey.keyName(key))
@@ -298,7 +301,7 @@ extension Core {
         } else {
             select(p.origLayout)
             replace(from: p.start, with: p.orig + tail, typeIn: p.origLayout, proxy)
-            if p.auto { exceptions.add(p.typed); lessons.forget(p.typed) }
+            if p.auto { takenBack(p.typed) }
             p.at = -1
             pending = nil; again = p; settled = true
             trace("retype key: back")

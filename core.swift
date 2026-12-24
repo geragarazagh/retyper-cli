@@ -50,6 +50,7 @@ struct Action {
     var steps: [Int] = []   // the Retype key's cycle over the span (cycle.swift), built at its first press
     var at = -1             // index in steps of the layout the span shows now; -1: as typed
     var caps = false        // a Caps Lock slip (caps.swift): `orig` still has the capitals, for ⌘Z
+    var passed = false      // a clear fix the language key left standing: only ⌘Z still takes it back
 }
 
 /// After an automatic fix, switching back undoes it only when the fix was a close call. A clear one («ghbdtn» →
@@ -79,6 +80,7 @@ let undoBySwitchMargin: Float = 4.5
     var capsOffUntil: CFTimeInterval = 0    // Caps Lock was switched off a moment ago (caps.swift)
     var exceptions = Exceptions()
     var lessons = Lessons()         // learned.swift
+    private var taken: Set<String> = []     // taken back where nothing is written down (takenBack); until Retyper quits
     let source: CGEventSource? = {
         let s = CGEventSource(stateID: .privateState)
         s?.userData = ownMarker
@@ -324,7 +326,7 @@ let undoBySwitchMargin: Float = 4.5
 
     /// Replaces what is on screen from item `start` to the end with `new`: Backspaces for what differs, then the rest
     /// typed. A common beginning is kept (numbers riding along in a back fix stay where they are).
-    func replace(from start: Int, with new: [Item], typeIn layout: Int?, auto: Bool = false, _ proxy: CGEventTapProxy?) {
+    func replace(from start: Int, with new: [Item], typeIn layout: Int?, _ proxy: CGEventTapProxy?) {
         let old = Array(screen(items[start...])), now = Array(screen(new))
         var same = 0
         while same < old.count, same < now.count, old[same] == now[same] { same += 1 }
@@ -337,7 +339,7 @@ let undoBySwitchMargin: Float = 4.5
                 return
             }
         }
-        if !auto, same < old.count, Core.completed(after: String(old)) { press(51, via: proxy) }
+        if same < old.count, Core.completed(after: String(old)) { press(51, via: proxy) }
         for _ in same..<old.count { press(51, via: proxy) }
         type(String(now[same...]), in: layout, proxy)
         items.replaceSubrange(start..., with: new)
@@ -526,7 +528,7 @@ let undoBySwitchMargin: Float = 4.5
         let keys = word.map { $0.key }
         let typed = d.layouts[cur].read(keys)
         let bare = d.bare(keys), word1 = d.layouts[cur].read(bare)   // without its marks: what exceptions and lessons are about
-        if exceptions.contains(typed) || exceptions.has(word1) || exceptions.has(d.trimmed(keys, in: cur)) { trace("exception «\(typed)»"); return plain() }
+        if exceptions.contains(typed) || left(word1) || left(d.trimmed(keys, in: cur)) { trace("exception «\(typed)»"); return plain() }
         // Words before it in this run, oldest first, and the word on screen just before it.
         var prevRun: [[Key]] = []; var prevScreen: String?
         var e = ws
@@ -537,7 +539,7 @@ let undoBySwitchMargin: Float = 4.5
         while i > runStart {
             let s = max(runStart, wordStart(before: i))
             // A word to be left alone is left alone by a back fix too, and nothing before it is reached over it.
-            if exceptions.has(d.trimmed(items[s..<i].map { $0.key }, in: cur)) { break }
+            if left(d.trimmed(items[s..<i].map { $0.key }, in: cur)) { break }
             if items[s..<i].allSatisfy({ $0.layout == cur && $0.boundary == nil }) { prevRun.insert(items[s..<i].map { $0.key }, at: 0); starts.insert(s, at: 0) } else { break }
             i = s
             while i > runStart, items[i - 1].boundary != nil { i -= 1 }
@@ -560,7 +562,7 @@ let undoBySwitchMargin: Float = 4.5
         let orig = Array(items[start...])
         let fixed = orig.map { var x = $0; if x.boundary == nil { x.layout = target }; return x }
         select(target)
-        replace(from: start, with: fixed, typeIn: target, auto: true, proxy)
+        replace(from: start, with: fixed, typeIn: target, proxy)
         post(event.copy(), proxy)   // the boundary key itself, after the fix: Return may send a message, Tab may leave the field
         items.append(Item(key: Key(UInt16(code), false), layout: target, boundary: ch))
         // Undo by switching back or ⌘Z is only offered after a Space: after Return or Tab the caret may be elsewhere.
@@ -627,11 +629,19 @@ let undoBySwitchMargin: Float = 4.5
         let back = tail.map { var x = $0; x.layout = p.origLayout; return x }
         select(p.origLayout)
         replace(from: p.start, with: p.orig + back, typeIn: p.origLayout, proxy)
-        if !p.caps { exceptions.add(p.typed); lessons.forget(p.typed) }   // the word itself was right: «привет» is no exception
+        if !p.caps { takenBack(p.typed) }   // the word itself was right: «привет» is no exception
         pending = nil; settled = true; runStart = items.count
         trace("⌘Z undo, remembered «\(p.typed)»")
         return true
     }
+
+    /// A fix was taken back: the word stays as typed from now on. Behind ssh, tmux or a script it may be a piece of a password
+    /// (one with a Space in it, tty.swift), and Exceptions.txt is plain text: there it is kept in memory only, as learn() does.
+    func takenBack(_ word: String) {
+        lessons.forget(word)
+        switch line() { case .busy, .password: taken.insert(Exceptions.norm(word)); default: exceptions.add(word) }
+    }
+    private func left(_ word: String) -> Bool { exceptions.has(word) || taken.contains(Exceptions.norm(word)) }
 
     // MARK: switching
 
@@ -702,11 +712,13 @@ let undoBySwitchMargin: Float = 4.5
         if let p = pending, p.start + p.count <= items.count {
             let tail = Array(items[(p.start + p.count)...])
             if new == p.origLayout && p.auto && p.margin > undoBySwitchMargin {
-                trace("clear fix (\(p.margin)): only switch"); pending = nil; return
+                trace("clear fix (\(p.margin)): only switch")
+                if p.passed { pending = nil } else { pending!.passed = true }   // ⌘Z right after still takes it back
+                return
             }
             if new == p.origLayout {
                 replace(from: p.start, with: p.orig + tail, typeIn: new, proxy)
-                if p.auto { exceptions.add(p.typed); lessons.forget(p.typed); trace("undo, remembered «\(p.typed)»") }
+                if p.auto { takenBack(p.typed); trace("undo, remembered «\(p.typed)»") }
                 pending = nil; settled = true
             } else {
                 let span = p.orig.map { var x = $0; if x.boundary == nil { x.layout = new }; return x }
@@ -855,8 +867,9 @@ struct Exceptions {
         // add's rule for every caller (the window, retyper-cli): a list built from an unreadable file lacks its words,
         // and saving it would replace them (or, empty, delete the file).
         if Exceptions.unreadable { return false }
+        // One line a word: «jr» and «jr → ок» say the opposite of each other, and the later one is what is meant.
         var seen = Set<String>()
-        let clean = list.map(Exceptions.norm).filter { !$0.isEmpty && seen.insert($0).inserted }
+        let clean = Array(list.map(Exceptions.norm).reversed().filter { !$0.isEmpty && seen.insert(Learned(line: $0)?.typed ?? $0).inserted }.reversed())
         // Written through a link (the list kept in a synced folder), not over it.
         let fm = FileManager.default, file = Exceptions.file.resolvingSymlinksInPath()
         // The folder goes too when the list is empty, but only if nothing else is in it (rmdir refuses otherwise).
